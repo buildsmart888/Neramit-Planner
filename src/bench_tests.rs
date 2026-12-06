@@ -170,3 +170,20 @@ fn export_regression_pdf_xlsx_html_all_reports() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn paste_tsv_creates_tasks_with_duration_and_cost() {
+    crate::app::NO_PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);
+    let ctx = egui::Context::default();
+    let mut app = App::with_ctx(&ctx, None);
+    let before = app.doc.tasks.len();
+    let tsv = "Task Name\tDuration\tCost\nงานขุดดิน\t5d\t45,000\nงานฐานราก\t10\t฿120,000\nส่งมอบฐานราก\t0d\t0\n";
+    let n = app.paste_tsv(tsv);
+    assert_eq!(n, 3);
+    assert_eq!(app.doc.tasks.len(), before + 3);
+    assert_eq!(app.doc.tasks[before].name, "งานขุดดิน");
+    assert_eq!(app.doc.tasks[before].fixed_cost, 45_000.0);
+    assert_eq!(app.doc.tasks[before + 1].fixed_cost, 120_000.0);
+    assert!(app.doc.tasks[before + 2].milestone);
+}
+

@@ -1682,6 +1682,8 @@ const TH: &[(&str, &str)] = &[
     ("Export Portfolio HTML", "ส่งออกแดชบอร์ด Portfolio (.html)"),
     ("Add project files above to view a consolidated executive portfolio.", "เพิ่มไฟล์โครงการด้านบนเพื่อดูภาพรวมทุกไซต์ในหน้าเดียว"),
     ("Phase / Location Progression (Time vs. Location)", "ความก้าวหน้ารายหมวด/พื้นที่ (เวลา เทียบ พื้นที่)"),
+    ("Open Only", "เฉพาะที่เปิดอยู่"),
+    ("Pasted {} task(s) from clipboard", "วางรายการงาน {} รายการจากคลิปบอร์ดแล้ว"),
     ("2-Story House", "บ้านพักอาศัย 2 ชั้น"),
     ("Office Building (4F)", "อาคารสำนักงาน 4 ชั้น"),
     ("Interior Fit-Out", "งานตกแต่งภายใน"),

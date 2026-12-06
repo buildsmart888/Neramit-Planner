@@ -3231,6 +3231,61 @@ impl App {
         self.status = format!("Pasted {n} task(s)");
     }
 
+    /// Paste tab-separated rows copied from Excel / Sheets / Notepad (`Name [\t Duration [\t Cost]]`).
+    pub fn paste_tsv(&mut self, text: &str) -> usize {
+        let mpd = self.doc.calendar.minutes_per_day().max(1);
+        let mut parsed: Vec<(String, Option<i64>, Option<f64>)> = Vec::new();
+        for (line_idx, raw) in text.lines().enumerate() {
+            let line = raw.trim_end_matches('\r');
+            if line.trim().is_empty() {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
+            let name = cols.first().copied().unwrap_or("").trim();
+            if name.is_empty() {
+                continue;
+            }
+            // Skip obvious header row on first line (e.g. "Task Name\tDuration")
+            if line_idx == 0 && cols.len() >= 2 {
+                let low = name.to_lowercase();
+                if matches!(low.as_str(), "task" | "task name" | "name" | "รายการ" | "ชื่องาน") {
+                    continue;
+                }
+            }
+            let dur_min = cols.get(1).and_then(|s| {
+                let cleaned: String = s.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                let v: f64 = cleaned.parse().ok()?;
+                Some((v.max(0.0) * mpd as f64).round() as i64)
+            });
+            let cost = cols.get(2).and_then(|s| {
+                let cleaned: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+                cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
+            });
+            parsed.push((name.to_string(), dur_min, cost));
+        }
+        if parsed.is_empty() {
+            return 0;
+        }
+        self.checkpoint();
+        let vis = self.visible_rows();
+        let at = vis.get(self.sel_row).copied().unwrap_or(self.doc.tasks.len());
+        let n = parsed.len();
+        for (k, (name, dur_min, cost)) in parsed.into_iter().enumerate() {
+            let mut t = self.doc.new_task(&name);
+            if let Some(dm) = dur_min {
+                t.set_duration_minutes(dm, crate::model::DurUnit::Days, false, mpd);
+                t.milestone = dm == 0;
+            }
+            if let Some(c) = cost {
+                t.fixed_cost = c;
+            }
+            self.doc.tasks.insert(at + k, t);
+        }
+        self.recalc();
+        self.status = crate::i18n::trf("Pasted {} task(s) from clipboard", &[&n.to_string()]);
+        n
+    }
+
     pub fn fill_down(&mut self) {
         let sel = self.selected_tasks();
         if sel.len() < 2 {

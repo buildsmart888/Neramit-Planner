@@ -1316,7 +1316,13 @@ pub fn handle_keys(app: &mut App, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
             }
             egui::Event::Copy if !res => cmds.push(Cmd::Copy),
             egui::Event::Cut if !res => cmds.push(Cmd::Cut),
-            egui::Event::Paste(_) if !res => cmds.push(Cmd::Paste),
+            egui::Event::Paste(text) if !res => {
+                if text.contains('\t') || (app.clipboard.is_empty() && !text.trim().is_empty()) {
+                    app.paste_tsv(&text);
+                } else {
+                    cmds.push(Cmd::Paste);
+                }
+            }
             egui::Event::Text(t) if !mods.ctrl && !mods.alt => {
                 let (row, col) = if res { (app.res_sel_row, app.res_sel_col) } else { (app.sel_row, app.sel_col) };
                 if col < ncols {

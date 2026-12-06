@@ -11,12 +11,21 @@ pub struct RiskState {
     pub items: Vec<RiskItem>,
     pub sel: Option<usize>,
     pub next_id: u32,
+    /// 0 = All, 1 = High, 2 = Medium, 3 = Low
+    pub filter_level: u8,
+    pub open_only: bool,
 }
 
 impl RiskState {
     pub fn from_doc(doc: &crate::model::Project) -> Self {
         let next_id = doc.risks.iter().map(|r| r.id).max().unwrap_or(0) + 1;
-        RiskState { items: doc.risks.clone(), sel: (!doc.risks.is_empty()).then_some(0), next_id }
+        RiskState {
+            items: doc.risks.clone(),
+            sel: (!doc.risks.is_empty()).then_some(0),
+            next_id,
+            filter_level: 0,
+            open_only: false,
+        }
     }
 }
 
@@ -58,16 +67,42 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut RiskState) -> Option<
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (code, lbl) in [(0u8, "All"), (1, "High"), (2, "Medium"), (3, "Low")] {
+                if ui.selectable_label(st.filter_level == code, tr(lbl)).clicked() {
+                    st.filter_level = code;
+                }
+            }
+            ui.add_space(10.0);
+            ui.checkbox(&mut st.open_only, tr("Open Only"));
+        });
+        ui.add_space(4.0);
 
         ui.columns(2, |cols| {
-            // Left: list of risks sorted by display order
-            cols[0].label(RichText::new(trf("Risks ({})", &[&st.items.len().to_string()])).strong());
+            // Left: list of risks matching filter
+            let visible: Vec<usize> = st
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    (!st.open_only || r.status == RiskStatus::Open)
+                        && match st.filter_level {
+                            1 => r.level() == "High",
+                            2 => r.level() == "Medium",
+                            3 => r.level() == "Low",
+                            _ => true,
+                        }
+                })
+                .map(|(k, _)| k)
+                .collect();
+            cols[0].label(RichText::new(trf("Risks ({})", &[&visible.len().to_string()])).strong());
             egui::ScrollArea::vertical().id_salt("risk_list").max_height(280.0).show(&mut cols[0], |ui| {
-                if st.items.is_empty() {
+                if visible.is_empty() {
                     ui.label(RichText::new(tr("No risks recorded yet. Click '+ Add Risk' to add one.")).color(theme::text_dim()));
                 }
-                for (k, r) in st.items.iter().enumerate() {
+                for k in visible {
+                    let r = &st.items[k];
                     let sc = r.score();
                     let badge_col = match r.level() {
                         "High" => Color32::from_rgb(0xC4, 0x31, 0x4B),
