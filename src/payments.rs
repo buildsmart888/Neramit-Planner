@@ -533,4 +533,203 @@ mod tests {
         assert!((s.vat_total - 71_400.0).abs() < 1e-6);
         assert!((s.wht_total - 30_600.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn ipc_html_includes_tax_vo_and_baht_text() {
+        let mut p = Project::new();
+        p.title = "อาคารสำนักงาน 4 ชั้น".into();
+        let d = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        p.payments = PaymentPlan {
+            contract_value: 1_000_000.0,
+            advance_pct: 10.0,
+            retention_pct: 5.0,
+            vat_pct: 7.0,
+            wht_pct: 3.0,
+            items: vec![
+                Payment { name: "งวดที่ 1".into(), percent: 40.0, paid: true, ..Default::default() },
+                Payment { name: "งวดที่ 2".into(), percent: 60.0, ..Default::default() },
+            ],
+        };
+        p.variations.push(VariationOrder { id: 1, code: "VO-01".into(), title: "เพิ่มลิฟต์".into(), amount: 200_000.0, days_impact: 10, status: VoStatus::Approved, date: Some(d), note: String::new() });
+        let html = export_ipc_html(&p, d, 1, true).unwrap();
+        assert!(html.contains("ใบส่งมอบงวดงาน"));
+        assert!(html.contains("งวดที่ 2"));
+        assert!(html.contains("VO-01") || html.contains("200,000"));
+        assert!(html.contains("บาท"));
+        assert!(html.contains("window.print()"));
+    }
 }
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Generate a print-ready A4 Interim Payment Certificate (IPC — ใบส่งมอบงวดงาน) HTML document
+/// for a specific 0-based installment index, including Original + Approved VO, cumulative progress,
+/// Advance Recovery, Retention, VAT, WHT, Thai Baht Text, and 3 signature boxes.
+pub fn export_ipc_html(doc: &Project, status: NaiveDate, idx: usize, thai: bool) -> Result<String, String> {
+    let s = schedule(doc, status);
+    let r = s.rows.get(idx).ok_or_else(|| format!("Installment index {idx} out of range"))?;
+    let prev_gross: f64 = s.rows[..idx].iter().map(|x| x.amount).sum();
+    let prev_adv: f64 = s.rows[..idx].iter().map(|x| x.advance).sum();
+    let prev_ret: f64 = s.rows[..idx].iter().map(|x| x.retention).sum();
+    let prev_sub: f64 = s.rows[..idx].iter().map(|x| x.subtotal).sum();
+    let prev_vat: f64 = s.rows[..idx].iter().map(|x| x.vat).sum();
+    let prev_wht: f64 = s.rows[..idx].iter().map(|x| x.wht).sum();
+    let prev_net: f64 = s.rows[..idx].iter().map(|x| x.net).sum();
+
+    let fmt = |v: f64| crate::util::fmt_money(v);
+    let title = if doc.title.trim().is_empty() { "Neramit Planner Project" } else { doc.title.trim() };
+    let company = if doc.company.trim().is_empty() { "-" } else { doc.company.trim() };
+    let manager = if doc.manager.trim().is_empty() { "-" } else { doc.manager.trim() };
+    let due_str = r.due.map(|d| d.format("%d/%m/%Y").to_string()).unwrap_or_else(|| "-".into());
+    let baht_words = crate::thai::baht_text(r.net.max(0.0));
+    let plan = &doc.payments;
+
+    let heading = if thai { "ใบส่งมอบงวดงานและคำขอเบิกเงิน (IPC)" } else { "Interim Payment Certificate (IPC)" };
+    let print_btn = if thai { "พิมพ์ / บันทึกเป็น PDF" } else { "Print / Save as PDF" };
+
+    Ok(format!(
+        r#"<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<title>{heading} - {inst}</title>
+<style>
+@page{{size:A4;margin:14mm}}
+body{{font-family:'Leelawadee UI','Segoe UI',system-ui,sans-serif;color:#111827;margin:0;background:#f3f4f6}}
+.sheet{{max-width:800px;margin:16px auto;background:#fff;padding:28px 32px;box-shadow:0 2px 8px rgba(0,0,0,.08);border-radius:6px}}
+.toolbar{{max-width:800px;margin:12px auto 0;text-align:right}}
+.toolbar button{{background:#217346;color:#fff;border:0;padding:8px 16px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer}}
+h1{{margin:0 0 4px;font-size:20px;color:#1b5e20}}
+.meta{{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;font-size:13px;margin:14px 0;padding:12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px}}
+table{{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}}
+th,td{{border:1px solid #d1d5db;padding:8px 10px}}
+th{{background:#f3f4f6;text-align:left}}
+td.num,th.num{{text-align:right;font-variant-numeric:tabular-nums}}
+tr.total td{{font-weight:700;background:#ecfdf5;font-size:14px}}
+.baht{{margin-top:10px;padding:10px 12px;background:#f0fdf4;border:1px solid #86efac;border-radius:6px;font-size:13px;font-weight:600;color:#166534}}
+.sigs{{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px;text-align:center;font-size:12px}}
+.sig-box{{border-top:1px solid #374151;padding-top:8px;margin-top:44px}}
+@media print{{body{{background:#fff}}.toolbar{{display:none}}.sheet{{box-shadow:none;margin:0;padding:0}}}}
+</style>
+</head>
+<body>
+<div class="toolbar"><button onclick="window.print()">{print_btn}</button></div>
+<div class="sheet">
+  <h1>{heading}</h1>
+  <div style="font-size:13px;color:#4b5563">{proj}</div>
+  <div class="meta">
+    <div><strong>{l_comp}:</strong> {company}</div>
+    <div><strong>{l_date}:</strong> {status_d}</div>
+    <div><strong>{l_mgr}:</strong> {manager}</div>
+    <div><strong>{l_inst}:</strong> {inst} ({pct:.2}%)</div>
+    <div><strong>{l_cond}:</strong> {cond}</div>
+    <div><strong>{l_due}:</strong> {due_str}</div>
+  </div>
+  <table>
+    <thead><tr><th>{l_contract_hdr}</th><th class="num">{l_amt}</th></tr></thead>
+    <tbody>
+      <tr><td>{l_orig}</td><td class="num">{orig}</td></tr>
+      <tr><td>{l_vo} (EOT: {eot:+} d)</td><td class="num">{vo}</td></tr>
+      <tr class="total"><td>{l_rev}</td><td class="num">{rev}</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead>
+      <tr>
+        <th>{l_item}</th>
+        <th class="num">{l_prev}</th>
+        <th class="num">{l_curr}</th>
+        <th class="num">{l_cum}</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>{l_gross}</td><td class="num">{p_gross}</td><td class="num">{c_gross}</td><td class="num">{t_gross}</td></tr>
+      <tr><td>{l_adv} ({adv_p:.2}%)</td><td class="num">-{p_adv}</td><td class="num">-{c_adv}</td><td class="num">-{t_adv}</td></tr>
+      <tr><td>{l_ret} ({ret_p:.2}%)</td><td class="num">-{p_ret}</td><td class="num">-{c_ret}</td><td class="num">-{t_ret}</td></tr>
+      <tr><td><strong>{l_sub}</strong></td><td class="num">{p_sub}</td><td class="num"><strong>{c_sub}</strong></td><td class="num">{t_sub}</td></tr>
+      <tr><td>{l_vat} ({vat_p:.2}%)</td><td class="num">+{p_vat}</td><td class="num">+{c_vat}</td><td class="num">+{t_vat}</td></tr>
+      <tr><td>{l_wht} ({wht_p:.2}%)</td><td class="num">-{p_wht}</td><td class="num">-{c_wht}</td><td class="num">-{t_wht}</td></tr>
+      <tr class="total"><td>{l_net}</td><td class="num">{p_net}</td><td class="num">{c_net}</td><td class="num">{t_net}</td></tr>
+    </tbody>
+  </table>
+  <div class="baht">{l_words}: ({baht_words})</div>
+  <div class="sigs">
+    <div><div class="sig-box">{s1}<br>วันที่ ____/____/______</div></div>
+    <div><div class="sig-box">{s2}<br>วันที่ ____/____/______</div></div>
+    <div><div class="sig-box">{s3}<br>วันที่ ____/____/______</div></div>
+  </div>
+</div>
+</body>
+</html>"#,
+        lang = if thai { "th" } else { "en" },
+        heading = heading,
+        print_btn = print_btn,
+        proj = html_esc(title),
+        company = html_esc(company),
+        manager = html_esc(manager),
+        status_d = status.format("%d/%m/%Y"),
+        inst = html_esc(&r.name),
+        pct = r.pct,
+        cond = html_esc(if r.condition.is_empty() { "-" } else { &r.condition }),
+        due_str = due_str,
+        l_comp = if thai { "บริษัท / องค์กร" } else { "Company" },
+        l_date = if thai { "วันที่ออกเอกสาร" } else { "Certificate Date" },
+        l_mgr = if thai { "ผู้จัดการโครงการ" } else { "Project Manager" },
+        l_inst = if thai { "งวดงาน" } else { "Installment" },
+        l_cond = if thai { "เงื่อนไขส่งมอบ" } else { "Milestone / Condition" },
+        l_due = if thai { "กำหนดส่งมอบ" } else { "Due Date" },
+        l_contract_hdr = if thai { "สรุปมูลค่าสัญญา" } else { "Contract Summary" },
+        l_amt = if thai { "จำนวนเงิน" } else { "Amount" },
+        l_orig = if thai { "มูลค่าสัญญาเดิม (Original Contract)" } else { "Original Contract Value" },
+        l_vo = if thai { "งานเพิ่ม-ลดที่อนุมัติแล้ว (Approved VO)" } else { "Approved Variation Orders (VO)" },
+        l_rev = if thai { "มูลค่าสัญญาปรับปรุง (Revised Contract)" } else { "Revised Contract Value" },
+        orig = fmt(s.base_contract),
+        vo = fmt(s.vo_total),
+        eot = s.eot_days,
+        rev = fmt(s.contract),
+        l_item = if thai { "รายการคำนวณเบิกงวด" } else { "Payment Breakdown" },
+        l_prev = if thai { "สะสมงวดก่อน" } else { "Previous" },
+        l_curr = if thai { "งวดปัจจุบัน" } else { "This Period" },
+        l_cum = if thai { "สะสมถึงงวดนี้" } else { "Cumulative" },
+        l_gross = if thai { "มูลค่างานตามงวด (Gross)" } else { "Gross Work Certified" },
+        l_adv = if thai { "หัก คืนเงินล่วงหน้า" } else { "Less: Advance Recovery" },
+        l_ret = if thai { "หัก เงินประกันผลงาน" } else { "Less: Retention" },
+        l_sub = if thai { "ยอดก่อนภาษี (Subtotal)" } else { "Subtotal" },
+        l_vat = if thai { "บวก ภาษีมูลค่าเพิ่ม (VAT)" } else { "Add: VAT" },
+        l_wht = if thai { "หัก ภาษี ณ ที่จ่าย (WHT)" } else { "Less: Withholding Tax (WHT)" },
+        l_net = if thai { "ยอดสุทธิที่ต้องชำระ (Net Payable)" } else { "Net Payable Amount" },
+        adv_p = plan.advance_pct,
+        ret_p = plan.retention_pct,
+        vat_p = plan.vat_pct,
+        wht_p = plan.wht_pct,
+        p_gross = fmt(prev_gross),
+        c_gross = fmt(r.amount),
+        t_gross = fmt(prev_gross + r.amount),
+        p_adv = fmt(prev_adv),
+        c_adv = fmt(r.advance),
+        t_adv = fmt(prev_adv + r.advance),
+        p_ret = fmt(prev_ret),
+        c_ret = fmt(r.retention),
+        t_ret = fmt(prev_ret + r.retention),
+        p_sub = fmt(prev_sub),
+        c_sub = fmt(r.subtotal),
+        t_sub = fmt(prev_sub + r.subtotal),
+        p_vat = fmt(prev_vat),
+        c_vat = fmt(r.vat),
+        t_vat = fmt(prev_vat + r.vat),
+        p_wht = fmt(prev_wht),
+        c_wht = fmt(r.wht),
+        t_wht = fmt(prev_wht + r.wht),
+        p_net = fmt(prev_net),
+        c_net = fmt(r.net),
+        t_net = fmt(prev_net + r.net),
+        l_words = if thai { "จำนวนเงินสุทธิ (ตัวอักษร)" } else { "Net Payable (Thai Baht Text)" },
+        baht_words = baht_words,
+        s1 = if thai { "ผู้ส่งมอบงาน / ผู้รับเหมา" } else { "Contractor / Prepared By" },
+        s2 = if thai { "ผู้ควบคุมงาน / ผู้ตรวจสอบ" } else { "Site Engineer / Checked By" },
+        s3 = if thai { "ผู้อนุมัติจ่ายเงิน / เจ้าของโครงการ" } else { "Owner / Approved By" },
+    ))
+}
+

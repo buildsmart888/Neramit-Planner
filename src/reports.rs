@@ -1396,7 +1396,34 @@ fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
     } else {
         vec!["Installment", "Due when this task is done", "Due", "Share of contract", "Amount", "Advance recovered", "Retention", "Net", "Status"]
     };
-    copy_button(ui, "pay_copy", &headers, &rows);
+    ui.horizontal(|ui| {
+        copy_button(ui, "pay_copy", &headers, &rows);
+        ui.add_space(12.0);
+        let ipc_id = egui::Id::unique("ipc_sel_idx");
+        let mut ipc_idx = ui.data_mut(|d| *d.get_persisted_mut_or(ipc_id, 0usize)).min(s.rows.len().saturating_sub(1));
+        egui::ComboBox::from_id_salt("ipc_combo")
+            .width(160.0)
+            .selected_text(crate::thai::shape(&s.rows[ipc_idx].name).to_string())
+            .show_ui(ui, |ui| {
+                for (k, r) in s.rows.iter().enumerate() {
+                    ui.selectable_value(&mut ipc_idx, k, crate::thai::shape(&r.name).to_string());
+                }
+            });
+        ui.data_mut(|d| d.insert_persisted(ipc_id, ipc_idx));
+        if ui.button(tr("Export IPC (.html)")).clicked() {
+            let default_name = format!("IPC-{}.html", ipc_idx + 1);
+            if let Some(p) = rfd::FileDialog::new()
+                .set_title(tr("Export IPC (.html)").to_string())
+                .add_filter("HTML", &["html"])
+                .set_file_name(&default_name)
+                .save_file()
+            {
+                if let Ok(html) = crate::payments::export_ipc_html(&app.doc, status, ipc_idx, crate::i18n::is_thai()) {
+                    let _ = std::fs::write(&p, html);
+                }
+            }
+        }
+    });
     let jump = task_table(ui, "pay_t", &headers, &rows, &uids);
     if s.retention_total > 0.0 {
         note(ui, &crate::i18n::trf("Retention withheld in all: {} (returned after the warranty period).", &[&money(s.retention_total)]));

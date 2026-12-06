@@ -1684,6 +1684,7 @@ const TH: &[(&str, &str)] = &[
     ("Phase / Location Progression (Time vs. Location)", "ความก้าวหน้ารายหมวด/พื้นที่ (เวลา เทียบ พื้นที่)"),
     ("Open Only", "เฉพาะที่เปิดอยู่"),
     ("Pasted {} task(s) from clipboard", "วางรายการงาน {} รายการจากคลิปบอร์ดแล้ว"),
+    ("Export IPC (.html)", "ส่งออกใบส่งมอบงวดงาน (IPC)"),
     ("2-Story House", "บ้านพักอาศัย 2 ชั้น"),
     ("Office Building (4F)", "อาคารสำนักงาน 4 ชั้น"),
     ("Interior Fit-Out", "งานตกแต่งภายใน"),
