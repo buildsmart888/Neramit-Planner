@@ -2056,7 +2056,11 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
             }
         };
 
-        // Plan (blue), Forecast/Current if baseline exists (amber dashed), Actual (emerald green)
+        // Plan (blue), Forecast/Current if baseline exists (amber dashed), Actual (emerald green), Manual Baseline (gray dashed)
+        let manual_bl = crate::forecast::manual_baseline_for_ends(&app.doc, &sc.ends);
+        if let Some(ref mbl) = manual_bl {
+            draw_curve(mbl, Color32::from_rgb(0x71, 0x71, 0x7A), true, true);
+        }
         draw_curve(&sc.plan, Color32::from_rgb(0x25, 0x63, 0xEB), false, true);
         if let Some(ref cur) = sc.current {
             draw_curve(cur, Color32::from_rgb(0xD9, 0x77, 0x06), true, false);
@@ -2072,7 +2076,8 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
         tp.rect_filled(tr, 0.0, bg);
         tp.hline(tr.x_range(), tr.top(), Stroke::new(1.5, theme::accent()));
 
-        let has_bl = sc.current.is_some();
+        let manual_bl = crate::forecast::manual_baseline_for_ends(&app.doc, &sc.ends);
+        let has_bl = sc.current.is_some() || manual_bl.is_some();
         let plan_series: &[f64] = sc.current.as_deref().unwrap_or(&sc.plan);
         let (fore_thb, cf_thb) = crate::forecast::bottom_table_financials(&app.doc, &sc.ends, plan_series, &sc.actual);
         let has_money = fore_thb.iter().any(|&v| v > 0.0) || cf_thb.iter().flatten().any(|&v| v > 0.0);
@@ -2109,7 +2114,13 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
                     continue;
                 }
                 let p_lbl = sc.unit.col_label(k, sc.ends[k - 1]);
-                let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
+                let bl_str = if let Some(ref mbl) = manual_bl {
+                    format!("{:.1}%", mbl.get(k).copied().unwrap_or(0.0))
+                } else if has_bl {
+                    format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0))
+                } else {
+                    "-".into()
+                };
                 let plan_v = plan_series.get(k).copied().unwrap_or(0.0);
                 let act_v = sc.actual.get(k).copied();
                 let fore_str = if has_money {

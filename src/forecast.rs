@@ -19,6 +19,7 @@ pub struct ForecastPeriod {
 
 #[derive(Clone, Debug)]
 pub struct ForecastRow {
+    pub uid: u32,
     pub wbs: String,
     pub name: String,
     pub level: u8,
@@ -42,6 +43,8 @@ pub struct ForecastWorksheet {
     pub prelim_weight_pct: f64,
     pub prelim_period_pct: Vec<f64>,
     pub prelim_period_thb: Vec<f64>,
+    /// Cumulative % Baseline (ACC) per period (manual override if set, else auto Baseline 0 if saved)
+    pub baseline_acc_pct: Vec<Option<f64>>,
     /// Bottom 8 summary series (length == periods.len())
     pub forecast_pct: Vec<f64>,
     pub acc_forecast_pct: Vec<f64>,
@@ -208,6 +211,14 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
                 leaf_dist[i][k] = val * (p_days[k] as f64 / total_days as f64);
             }
         }
+        // Apply manual per-period % overrides if the user edited any cell for this task
+        if let Some(ov) = doc.forecast.task_period_pct.get(&t.uid) {
+            for (k, cell) in ov.iter().enumerate().take(np) {
+                if let Some(pct) = cell {
+                    leaf_dist[i][k] = (pct.clamp(0.0, 100.0) / 100.0) * total_budget;
+                }
+            }
+        }
     }
 
     let numbers = doc.outline_numbers();
@@ -243,6 +254,7 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
         let weight_pct = if total_budget > 0.0 { budget / total_budget * 100.0 } else { 0.0 };
         let period_pct: Vec<f64> = per_thb.iter().map(|&v| if total_budget > 0.0 { v / total_budget * 100.0 } else { 0.0 }).collect();
         rows.push(ForecastRow {
+            uid: t.uid,
             wbs: if t.wbs.is_empty() { numbers[i].clone() } else { t.wbs.clone() },
             name: t.name.clone(),
             level: t.outline_level,
@@ -287,6 +299,33 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
         acc_forecast_pct.push(running_pct.min(100.0));
     }
 
+    // Cumulative % Baseline (ACC): prefer manual_baseline_acc[k], else auto Baseline 0 if saved
+    let has_auto_bl = leaves.iter().any(|&i| doc.tasks[i].baseline(0).is_some_and(|b| b.start.is_some() && b.finish.is_some()));
+    let auto_bl_sc = has_auto_bl.then(|| {
+        let sc_code = match doc.forecast.period_mode {
+            2 => 3,
+            1 => 1,
+            3 => 4,
+            4 => 5,
+            5 => 6,
+            _ => 2,
+        };
+        crate::scurve::compute(doc, doc.cut_off_date(), 0, sc_code)
+    });
+    let baseline_acc_pct: Vec<Option<f64>> = (0..np)
+        .map(|k| {
+            if let Some(Some(v)) = doc.forecast.manual_baseline_acc.get(k) {
+                return Some(v.clamp(0.0, 100.0));
+            }
+            if let Some(ref sc) = auto_bl_sc {
+                let end_dt = periods[k].end + Duration::days(1);
+                let idx = sc.ends.iter().rposition(|&d| d <= end_dt).unwrap_or(0);
+                return sc.plan.get(idx).copied();
+            }
+            None
+        })
+        .collect();
+
     let op_rate = doc.forecast.op_pct.max(0.0) / 100.0;
     let vat_rate = doc.forecast.vat_pct.max(0.0) / 100.0;
     let mut adjustment_thb = Vec::with_capacity(np);
@@ -321,6 +360,7 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
         prelim_weight_pct,
         prelim_period_pct,
         prelim_period_thb,
+        baseline_acc_pct,
         forecast_pct,
         acc_forecast_pct,
         task_plus_prelim_thb,
@@ -330,6 +370,49 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
         actual_cf_thb,
         acc_actual_cf_thb,
     }
+}
+
+/// If the user entered manual `% Baseline (ACC)` values in `Forecast Worksheet`, maps them onto
+/// any Gantt / PDF S-Curve boundary array `ends[0..]`. Returns `None` if no manual overrides exist.
+pub fn manual_baseline_for_ends(doc: &Project, ends: &[NaiveDate]) -> Option<Vec<f64>> {
+    if !doc.forecast.manual_baseline_acc.iter().any(|x| x.is_some()) {
+        return None;
+    }
+    let ws = compute_worksheet(doc);
+    let mut pts: Vec<(NaiveDate, f64)> = Vec::new();
+    if let Some(first) = ws.periods.first() {
+        pts.push((first.start, 0.0));
+    }
+    let mut last_v = 0.0;
+    for (k, per) in ws.periods.iter().enumerate() {
+        if let Some(Some(v)) = doc.forecast.manual_baseline_acc.get(k) {
+            last_v = v.clamp(0.0, 100.0);
+        }
+        pts.push((per.end + Duration::days(1), last_v));
+    }
+    if pts.len() < 2 {
+        return None;
+    }
+    let out: Vec<f64> = ends
+        .iter()
+        .map(|&d| {
+            if d <= pts[0].0 {
+                return pts[0].1;
+            }
+            if d >= pts[pts.len() - 1].0 {
+                return pts[pts.len() - 1].1;
+            }
+            for w in pts.windows(2) {
+                if d >= w[0].0 && d <= w[1].0 {
+                    let span = (w[1].0 - w[0].0).num_days().max(1) as f64;
+                    let t = (d - w[0].0).num_days() as f64 / span;
+                    return (w[0].1 + (w[1].1 - w[0].1) * t).clamp(0.0, 100.0);
+                }
+            }
+            pts[pts.len() - 1].1
+        })
+        .collect();
+    Some(out)
 }
 
 /// Exports the computed Forecast Worksheet as UTF-8 BOM CSV (Excel-friendly for Thai text).
@@ -486,6 +569,8 @@ pub fn bottom_table_financials(doc: &Project, ends: &[NaiveDate], plan_pct: &[f6
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut want_csv = false;
     let mut want_sync_pay = false;
+    let mut want_reset_all = false;
+    let mut want_reset_bl = false;
     // Top toolbar
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(tr("FORECAST WORKSHEET")).size(16.0).strong().color(theme::accent()));
@@ -502,6 +587,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         if ui.selectable_label(app.doc.forecast.show_scurve, "S-Curve").clicked() {
             app.doc.forecast.show_scurve = !app.doc.forecast.show_scurve;
+        }
+        if ui.selectable_label(app.doc.forecast.edit_cells, tr("Edit % Cells")).on_hover_text(tr("Enable manual per-period % editing on leaf task rows")).clicked() {
+            app.doc.forecast.edit_cells = !app.doc.forecast.edit_cells;
+        }
+        let has_manual = !app.doc.forecast.task_period_pct.is_empty() || app.doc.forecast.manual_baseline_acc.iter().any(|x| x.is_some());
+        if has_manual && ui.small_button(tr("Reset Auto")).on_hover_text(tr("Clear all manual % cell & % Baseline overrides back to automatic calculation")).clicked() {
+            want_reset_all = true;
         }
         ui.separator();
         for (m, lbl) in [(2u8, "Day"), (1, "Week"), (0, "Month"), (3, "3M"), (4, "6M"), (5, "1Y")] {
@@ -528,6 +620,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(4.0);
 
+    if want_reset_all {
+        app.doc.forecast.task_period_pct.clear();
+        app.doc.forecast.manual_baseline_acc.clear();
+        app.dirty = true;
+        app.status = tr("Reset Forecast Worksheet % cells & Baseline to Auto").into();
+    }
     if want_sync_pay {
         let n = sync_from_payments(&mut app.doc);
         app.dirty = true;
@@ -549,6 +647,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if app.doc.forecast.actual_cashflow.len() < np {
         app.doc.forecast.actual_cashflow.resize(np, 0.0);
+    }
+    if app.doc.forecast.manual_baseline_acc.len() < np {
+        app.doc.forecast.manual_baseline_acc.resize(np, None);
     }
 
     // Top summary banner
@@ -575,6 +676,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut grid_top_y: Option<f32> = None;
     let mut grid_bot_y: Option<f32> = None;
     let mut period_x0: Option<f32> = None;
+    let edit_cells = app.doc.forecast.edit_cells;
 
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         let row_h = 22.0;
@@ -626,15 +728,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     };
                     ui.painter().with_clip_rect(r).text(pos, *al, txt, FontId::proportional(if row.summary { 10.5 } else { 10.0 }), fg);
                 }
-                for &pct in &row.period_pct {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
-                    if pct > 0.001 {
-                        let tint = if theme::is_dark() { Color32::from_rgba_unmultiplied(59, 130, 246, 35) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) };
-                        ui.painter().rect_filled(r.shrink(1.0), 2.0, tint);
-                    }
-                    ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                    if pct > 0.001 {
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{pct:.2}%"), FontId::proportional(9.5), fg);
+                for (k, &pct) in row.period_pct.iter().enumerate() {
+                    let is_overridden = !row.summary && app.doc.forecast.task_period_pct.get(&row.uid).and_then(|v| v.get(k)).is_some_and(|x| x.is_some());
+                    if edit_cells && !row.summary {
+                        let mut val = pct;
+                        ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                            if is_overridden {
+                                ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 35));
+                            }
+                            if ui.add(egui::DragValue::new(&mut val).range(0.0..=100.0).speed(0.1).fixed_decimals(2).suffix("%")).changed() {
+                                let entry = app.doc.forecast.task_period_pct.entry(row.uid).or_default();
+                                if entry.len() < np {
+                                    entry.resize(np, None);
+                                }
+                                entry[k] = Some(val);
+                                app.dirty = true;
+                            }
+                        });
+                    } else {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
+                        if is_overridden {
+                            ui.painter().rect_filled(r.shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 45));
+                        } else if pct > 0.001 {
+                            let tint = if theme::is_dark() { Color32::from_rgba_unmultiplied(59, 130, 246, 35) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) };
+                            ui.painter().rect_filled(r.shrink(1.0), 2.0, tint);
+                        }
+                        ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                        if pct > 0.001 || is_overridden {
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{pct:.2}%"), FontId::proportional(9.5), fg);
+                        }
                     }
                 }
             });
@@ -644,7 +766,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             grid_bot_y = Some(resp.response.rect.bottom());
         }
 
-        // Overlay blue cumulative S-Curve directly over the WBS period grid (matching IMG_7415!)
+        // Overlay cumulative S-Curve (+ Baseline curve if set) directly over the WBS period grid
         if app.doc.forecast.show_scurve && np >= 2 {
             if let (Some(px0), Some(gy0), Some(gy1)) = (period_x0, grid_top_y, grid_bot_y) {
                 if gy1 - gy0 >= 24.0 {
@@ -652,6 +774,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let pad = 8.0;
                     let usable_h = (gy1 - gy0 - pad * 2.0).max(16.0);
                     let y_of = |pct: f64| gy1 - pad - (pct.clamp(0.0, 100.0) as f32 / 100.0) * usable_h;
+                    // Optional gray Baseline curve when manual or Baseline 0 exists
+                    let bl_pts: Vec<Pos2> = ws
+                        .baseline_acc_pct
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, v)| v.map(|pct| Pos2::new(px0 + (k as f32 + 0.5) * per_col_w, y_of(pct))))
+                        .collect();
+                    if bl_pts.len() >= 2 {
+                        let bcol = Color32::from_rgb(0x71, 0x71, 0x7A);
+                        p.add(Shape::line(bl_pts, Stroke::new(1.6, bcol)));
+                    }
                     let col = Color32::from_rgb(0x25, 0x63, 0xEB);
                     let pts: Vec<Pos2> = ws
                         .acc_forecast_pct
@@ -698,6 +831,44 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             }
         });
+
+        // Editable % BASELINE (ACC) row (overrides Baseline 0 on Gantt Bottom % Table & PDF when entered!)
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let bl_bg = if theme::is_dark() { Color32::from_rgb(0x27, 0x2A, 0x30) } else { Color32::from_rgb(0xF4, 0xF4, 0xF5) };
+            let bl_fg = Color32::from_rgb(0x52, 0x52, 0x5B);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h + 2.0), egui::Sense::hover());
+            ui.painter().rect_filled(r, 0.0, bl_bg);
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "% BASELINE (ACC - Editable Override)", FontId::proportional(9.5), bl_fg);
+            ui.allocate_ui_with_layout(Vec2::new(96.0, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                let has_mbl = app.doc.forecast.manual_baseline_acc.iter().any(|x| x.is_some());
+                if has_mbl {
+                    if ui.small_button(tr("Reset BL")).on_hover_text(tr("Clear manual % Baseline overrides and revert to Baseline 0")).clicked() {
+                        want_reset_bl = true;
+                    }
+                } else {
+                    ui.label(egui::RichText::new("Auto").small().color(theme::text_dim()));
+                }
+            });
+            for k in 0..np {
+                let mut val = ws.baseline_acc_pct.get(k).copied().flatten().unwrap_or(0.0);
+                let is_man = app.doc.forecast.manual_baseline_acc.get(k).is_some_and(|x| x.is_some());
+                ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                    if is_man {
+                        ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 35));
+                    }
+                    if ui.add(egui::DragValue::new(&mut val).range(0.0..=100.0).speed(0.5).fixed_decimals(2).suffix("%")).changed() {
+                        app.doc.forecast.manual_baseline_acc[k] = Some(val);
+                        app.dirty = true;
+                    }
+                });
+            }
+        });
+        if want_reset_bl {
+            app.doc.forecast.manual_baseline_acc.clear();
+            app.dirty = true;
+        }
 
         // Bottom 8 Financial Summary rows
         let summary_rows: [(&str, String, Vec<String>, Color32, Color32); 6] = [
@@ -879,5 +1050,37 @@ mod tests {
         let (fore, cf) = bottom_table_financials(&p, &sc.ends, &sc.plan, &sc.actual);
         assert!((fore.last().copied().unwrap() - 1_070_000.0).abs() < 1.0);
         assert!(cf.last().copied().flatten().unwrap_or(0.0) > 400_000.0);
+    }
+
+    #[test]
+    fn manual_task_pct_and_manual_baseline_overrides_work() {
+        let mut p = Project::new();
+        p.tasks.clear();
+        let d0 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        p.start = d0;
+        let mut t1 = p.new_task("Foundation");
+        t1.manual = true;
+        t1.start = d0;
+        t1.finish = NaiveDate::from_ymd_opt(2026, 2, 27).unwrap();
+        t1.cost = 1_000_000.0;
+        let uid1 = t1.uid;
+        p.tasks.push(t1);
+
+        // Override period 0 to 20% and period 1 to 80% manually
+        p.forecast.task_period_pct.insert(uid1, vec![Some(20.0), Some(80.0)]);
+        // Override % Baseline (ACC) manually
+        p.forecast.manual_baseline_acc = vec![Some(25.0), Some(100.0)];
+
+        let ws = compute_worksheet(&p);
+        assert_eq!(ws.periods.len(), 2);
+        assert!((ws.forecast_pct[0] - 20.0).abs() < 1e-6);
+        assert!((ws.forecast_pct[1] - 80.0).abs() < 1e-6);
+        assert!((ws.acc_forecast_pct[1] - 100.0).abs() < 1e-6);
+        assert_eq!(ws.baseline_acc_pct, vec![Some(25.0), Some(100.0)]);
+
+        let sc = crate::scurve::compute(&p, NaiveDate::from_ymd_opt(2026, 2, 15).unwrap(), 0, 2);
+        let mbl = manual_baseline_for_ends(&p, &sc.ends).expect("manual baseline mapped");
+        assert_eq!(mbl.len(), sc.ends.len());
+        assert!((mbl.last().copied().unwrap() - 100.0).abs() < 1e-6);
     }
 }

@@ -124,6 +124,8 @@ pub struct ExportData {
     /// Synced financial series (Prelim/OP/VAT + Forecast Worksheet / Paid Payments) for Bottom % Table
     pub forecast_acc_thb: Vec<f64>,
     pub cashflow_acc_thb: Vec<Option<f64>>,
+    /// Optional manual % Baseline (ACC) override mapped to `scurve.ends`
+    pub manual_baseline_acc: Option<Vec<f64>>,
 }
 
 impl ExportData {
@@ -297,6 +299,7 @@ impl ExportData {
             }
             None => (Vec::new(), Vec::new()),
         };
+        let manual_baseline_acc = scurve.as_ref().and_then(|sc| crate::forecast::manual_baseline_for_ends(doc, &sc.ends));
 
         ExportData {
             title,
@@ -328,6 +331,7 @@ impl ExportData {
             meta_line,
             forecast_acc_thb,
             cashflow_acc_thb,
+            manual_baseline_acc,
         }
     }
 }
@@ -1636,6 +1640,9 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                             }
                         }
                     };
+                    if let Some(ref mbl) = d.manual_baseline_acc {
+                        draw_pdf_curve(mbl, rgb(0x71, 0x71, 0x7A), Some((3.0, 2.0)), -3.0);
+                    }
                     draw_pdf_curve(&sc.plan, rgb(0x25, 0x63, 0xEB), None, -3.0);
                     if let Some(ref cur) = sc.current {
                         draw_pdf_curve(cur, rgb(0xD9, 0x77, 0x06), Some((3.0, 2.0)), 6.5);
@@ -1655,7 +1662,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 let ty = after_y + 4.0;
                 let th = pct_table_h - 4.0;
                 let rh = th / 6.0;
-                let has_bl = sc.current.is_some();
+                let has_bl = sc.current.is_some() || d.manual_baseline_acc.is_some();
                 let has_money = d.forecast_acc_thb.iter().any(|&v| v > 0.0) || d.cashflow_acc_thb.iter().flatten().any(|&v| v > 0.0);
                 let labels: [(&str, Rgb, Rgb); 6] = [
                     (sc.unit.row_title(), title_bg, ink),
@@ -1685,7 +1692,13 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                             continue;
                         }
                         let p_lbl = sc.unit.col_label(k, sc.ends[k - 1]);
-                        let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
+                        let bl_str = if let Some(ref mbl) = d.manual_baseline_acc {
+                            format!("{:.1}%", mbl.get(k).copied().unwrap_or(0.0))
+                        } else if has_bl {
+                            format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0))
+                        } else {
+                            "-".into()
+                        };
                         let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                         let act_v = sc.actual.get(k).copied();
                         let fore_str = if has_money {

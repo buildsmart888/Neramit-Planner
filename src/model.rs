@@ -1397,6 +1397,15 @@ pub struct ForecastPlan {
     pub wbs_level: u8,
     #[serde(default = "default_true")]
     pub show_scurve: bool,
+    /// Optional manual % Baseline (ACC) overrides per Forecast Worksheet period (0.0..=100.0)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_baseline_acc: Vec<Option<f64>>,
+    /// Optional manual per-period % overrides per leaf task UID (task_uid -> Vec<Option<f64>>)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub task_period_pct: std::collections::BTreeMap<u32, Vec<Option<f64>>>,
+    /// Toggle inline manual editing of task % cells in Forecast Worksheet (UI state)
+    #[serde(skip)]
+    pub edit_cells: bool,
 }
 
 /// Weather condition recorded in the Daily Site Log.
