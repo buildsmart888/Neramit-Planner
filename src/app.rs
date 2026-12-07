@@ -617,21 +617,46 @@ pub struct PrintSettings {
     pub from: String,
     pub to: String,
     pub landscape: bool,
-    /// 0 A4, 1 A3, 2 Letter, 3 Legal, 4 Tabloid
+    /// 0 A4, 1 A3, 2 A1, 3 Letter, 4 Legal, 5 Tabloid
     pub paper: u8,
     /// page shown in the preview
     pub page: usize,
     /// signature boxes on the last page (on by default for Thai users)
     pub signoff: bool,
+    /// Master Construction Schedule options (Phase 3)
+    pub fit_one_page: bool,
+    pub scurve_overlay: bool,
+    pub percent_table: bool,
+    pub status_legend: bool,
 }
 
 impl Default for PrintSettings {
     fn default() -> Self {
-        PrintSettings { copies: 1, specific_dates: false, from: String::new(), to: String::new(), landscape: true, paper: 0, page: 0, signoff: crate::i18n::thai_user() }
+        PrintSettings {
+            copies: 1,
+            specific_dates: false,
+            from: String::new(),
+            to: String::new(),
+            landscape: true,
+            paper: 0,
+            page: 0,
+            signoff: crate::i18n::thai_user(),
+            fit_one_page: false,
+            scurve_overlay: false,
+            percent_table: false,
+            status_legend: false,
+        }
     }
 }
 
-pub const PAPERS: [(&str, f32, f32); 5] = [("A4", 595.28, 841.89), ("A3", 841.89, 1190.55), ("Letter", 612.0, 792.0), ("Legal", 612.0, 1008.0), ("Tabloid", 792.0, 1224.0)];
+pub const PAPERS: [(&str, f32, f32); 6] = [
+    ("A4", 595.28, 841.89),
+    ("A3", 841.89, 1190.55),
+    ("A1", 1683.78, 2383.94),
+    ("Letter", 612.0, 792.0),
+    ("Legal", 612.0, 1008.0),
+    ("Tabloid", 792.0, 1224.0),
+];
 
 /// Product name shown in the title bar and dialogs.
 /// Designer credit (Cargo.toml `authors`), shown on the About pages, the start screen and in the

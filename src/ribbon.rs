@@ -2293,7 +2293,30 @@ fn print_page(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         });
         ui.add_space(6.0);
         ui.checkbox(&mut app.print.signoff, tr("Signature boxes (Prepared / Checked / Approved)"));
-        ui.add_space(14.0);
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(tr("Master Construction Schedule")).strong());
+        ui.checkbox(&mut app.print.fit_one_page, tr("Fit to 1 Page (Sheet 1 of 1)"));
+        ui.checkbox(&mut app.print.scurve_overlay, tr("Overlay S-Curve on Gantt"));
+        ui.checkbox(&mut app.print.percent_table, tr("Show Bottom % Summary Table"));
+        ui.checkbox(&mut app.print.status_legend, tr("Construction Header & Status Color Legend"));
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(tr("Project Header Info (Owner / Contractor)")).default_open(false).show(ui, |ui| {
+            egui::Grid::new("print_meta_grid").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
+                ui.label(tr("Owner:"));
+                if ui.add(egui::TextEdit::singleline(&mut app.doc.owner).desired_width(185.0)).changed() { app.dirty = true; }
+                ui.end_row();
+                ui.label(tr("Contractor:"));
+                if ui.add(egui::TextEdit::singleline(&mut app.doc.contractor).desired_width(185.0)).changed() { app.dirty = true; }
+                ui.end_row();
+                ui.label(tr("Consultant:"));
+                if ui.add(egui::TextEdit::singleline(&mut app.doc.consultant).desired_width(185.0)).changed() { app.dirty = true; }
+                ui.end_row();
+                ui.label(tr("Location:"));
+                if ui.add(egui::TextEdit::singleline(&mut app.doc.location).desired_width(185.0)).changed() { app.dirty = true; }
+                ui.end_row();
+            });
+        });
+        ui.add_space(10.0);
         ui.label(egui::RichText::new(tr("The view's rows print with the Gantt Chart fitted to the page width.")).color(theme::TEXT_DIM));
     });
     // preview of the pages

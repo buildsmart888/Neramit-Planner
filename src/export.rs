@@ -63,6 +63,8 @@ pub struct ExportRow {
     pub total_slack: String,
     /// Formatted cell texts matching `ExportData::print_cols` in order.
     pub cells: Vec<String>,
+    /// Construction progress status RGB color (for Master Schedule colored bars).
+    pub status_rgb: (u8, u8, u8),
     /// (row index of the predecessor in `rows`, link type)
     pub links: Vec<(usize, LinkType)>,
 }
@@ -113,6 +115,12 @@ pub struct ExportData {
     pub signoff: bool,
     /// Active table columns mirrored from the user's current Gantt view (`task_cols` + `grid_width`).
     pub print_cols: Vec<PrintCol>,
+    /// Master Construction Schedule print options (Phase 3)
+    pub fit_one_page: bool,
+    pub scurve_overlay: bool,
+    pub percent_table: bool,
+    pub status_legend: bool,
+    pub meta_line: String,
 }
 
 impl ExportData {
@@ -156,6 +164,7 @@ impl ExportData {
             });
         }
 
+        let cut_off = doc.cut_off_date();
         let pos: HashMap<u32, usize> = rows.iter().enumerate().map(|(k, &i)| (doc.tasks[i].uid, k)).collect();
         let numbers = doc.outline_numbers();
         let out_rows = rows
@@ -169,6 +178,7 @@ impl ExportData {
                 for &col in &selected_tcols {
                     cells.push(app.cell_text(i, col));
                 }
+                let status_rgb = doc.task_progress_status(i, cut_off).rgb();
                 ExportRow {
                     id: i + 1,
                     level: t.outline_level,
@@ -202,6 +212,7 @@ impl ExportData {
                     priority: t.priority,
                     total_slack: crate::fileio::format_duration(t.total_slack),
                     cells,
+                    status_rgb,
                     links: t.predecessors.iter().filter_map(|l| pos.get(&l.pred_uid).map(|&k| (k, l.kind))).collect(),
                 }
             })
@@ -269,6 +280,13 @@ impl ExportData {
         if let Some(sd) = doc.status_date {
             sub.push(crate::i18n::trf("Status as of {}", &[&app.loc.long_date(sd)]));
         }
+        let mut meta_parts: Vec<String> = vec![format!("PROJECT: {title}")];
+        meta_parts.push(format!("OWNER: {}", if doc.owner.trim().is_empty() { "-" } else { doc.owner.trim() }));
+        meta_parts.push(format!("CONTRACTOR: {}", if doc.contractor.trim().is_empty() { "-" } else { doc.contractor.trim() }));
+        meta_parts.push(format!("CONSULTANT: {}", if doc.consultant.trim().is_empty() { "-" } else { doc.consultant.trim() }));
+        meta_parts.push(format!("LOCATION: {}", if doc.location.trim().is_empty() { "-" } else { doc.location.trim() }));
+        let meta_line = meta_parts.join("   /   ");
+
         ExportData {
             title,
             start,
@@ -292,6 +310,11 @@ impl ExportData {
             subtitle: sub.join("   ·   "),
             signoff: app.print.signoff,
             print_cols,
+            fit_one_page: app.print.fit_one_page,
+            scurve_overlay: app.print.scurve_overlay || app.show_scurve_overlay,
+            percent_table: app.print.percent_table || app.show_percent_table,
+            status_legend: app.print.status_legend || app.status_bar_colors,
+            meta_line,
         }
     }
 }
@@ -1349,12 +1372,21 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
             col_widths.push(c.width.max(16.0) * scale);
         }
     }
-    let top = MARGIN + if d.subtitle.is_empty() { 34.0 } else { 44.0 };
-    let footer_h = 22.0;
+    let top = MARGIN + if d.status_legend { 42.0 } else if d.subtitle.is_empty() { 34.0 } else { 44.0 };
+    let pct_table_h = if d.percent_table && d.scurve.is_some() { 56.0 } else { 0.0 };
+    let legend_h = if d.status_legend { 14.0 } else { 0.0 };
+    let footer_h = 22.0 + legend_h;
     let chart_x = MARGIN + table_w + 2.0;
     let chart_w = d.page_w - MARGIN - chart_x;
-    let rows_per_page = (((d.page_h - MARGIN - footer_h) - (top + HEAD_H)) / ROW_H).floor().max(1.0) as usize;
-    let page_rows = paginate(d.rows.len(), rows_per_page, if d.signoff { SIGN_H } else { 0.0 });
+    let avail_body_h = ((d.page_h - MARGIN - footer_h - pct_table_h - if d.signoff && d.fit_one_page { SIGN_H } else { 0.0 }) - (top + HEAD_H)).max(24.0);
+    let (row_h, font_sz, page_rows) = if d.fit_one_page && !d.rows.is_empty() {
+        let rh = (avail_body_h / d.rows.len() as f32).clamp(5.5, ROW_H);
+        let fs = (rh * 0.56).clamp(4.0, FONT);
+        (rh, fs, vec![d.rows.len()])
+    } else {
+        let rows_per_page = (avail_body_h / ROW_H).floor().max(1.0) as usize;
+        (ROW_H, FONT, paginate(d.rows.len(), rows_per_page, if d.signoff { SIGN_H } else { 0.0 }))
+    };
     let pages = page_rows.len();
 
     // timescale fitted to the page width
@@ -1380,13 +1412,23 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         let last = first + page_rows[page];
 
         // ---- page header
-        cv.text(MARGIN, MARGIN + 12.0, 13.0, true, &shape(&d.title), ink);
-        let range = format!("{} - {}", d.start_text, d.finish_text);
-        let rw = cv.fonts.width(&shape(&range), 8.0, false);
-        cv.text(d.page_w - MARGIN - rw, MARGIN + 12.0, 8.0, false, &shape(&range), rgb(0x55, 0x55, 0x55));
-        cv.line(&[(MARGIN, MARGIN + 20.0), (d.page_w - MARGIN, MARGIN + 20.0)], rgb(0x2E, 0x77, 0x32), 1.2, None);
-        if !d.subtitle.is_empty() {
-            cv.text(MARGIN, MARGIN + 31.0, 8.0, false, &shape(&d.subtitle), rgb(0x40, 0x40, 0x40));
+        if d.status_legend {
+            let hdr = "CONSTRUCTION SCHEDULE";
+            let hw = cv.fonts.width(hdr, 12.0, true);
+            cv.text((d.page_w - hw) / 2.0, MARGIN + 11.0, 12.0, true, hdr, ink);
+            let rw = cv.fonts.width(&shape(&d.printed), 7.5, false);
+            cv.text(d.page_w - MARGIN - rw, MARGIN + 11.0, 7.5, false, &shape(&d.printed), rgb(0x55, 0x55, 0x55));
+            cv.line(&[(MARGIN, MARGIN + 17.0), (d.page_w - MARGIN, MARGIN + 17.0)], rgb(0x2E, 0x77, 0x32), 1.0, None);
+            cv.text(MARGIN, MARGIN + 28.0, 7.0, false, &shape(&d.meta_line), rgb(0x33, 0x33, 0x33));
+        } else {
+            cv.text(MARGIN, MARGIN + 12.0, 13.0, true, &shape(&d.title), ink);
+            let range = format!("{} - {}", d.start_text, d.finish_text);
+            let rw = cv.fonts.width(&shape(&range), 8.0, false);
+            cv.text(d.page_w - MARGIN - rw, MARGIN + 12.0, 8.0, false, &shape(&range), rgb(0x55, 0x55, 0x55));
+            cv.line(&[(MARGIN, MARGIN + 20.0), (d.page_w - MARGIN, MARGIN + 20.0)], rgb(0x2E, 0x77, 0x32), 1.2, None);
+            if !d.subtitle.is_empty() {
+                cv.text(MARGIN, MARGIN + 31.0, 8.0, false, &shape(&d.subtitle), rgb(0x40, 0x40, 0x40));
+            }
         }
 
         // ---- table header
@@ -1394,7 +1436,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         for (col, &w) in pcols.iter().zip(col_widths.iter()) {
             cv.fill_rect(x, top, w, HEAD_H, title_bg);
             cv.stroke_rect(x, top, w, HEAD_H, grid, 0.4);
-            cv.text_in(x, top, w, HEAD_H, FONT, true, &shape(&col.title), 1, ink);
+            cv.text_in(x, top, w, HEAD_H, FONT.min(font_sz + 0.8), true, &shape(&col.title), 1, ink);
             x += w;
         }
 
@@ -1421,7 +1463,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         cv.stroke_rect(chart_x, top, chart_w, HEAD_H, grid, 0.4);
 
         let body_top = top + HEAD_H;
-        let body_h = (last - first) as f32 * ROW_H;
+        let body_h = (last - first) as f32 * row_h;
         // ---- chart background: non-working days and top-tier lines
         if ppd >= 2.5 {
             let mut dt = span_start;
@@ -1442,7 +1484,8 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         }
 
         // ---- rows
-        let row_y = |k: usize| body_top + (k - first) as f32 * ROW_H;
+        let row_y = |k: usize| body_top + (k - first) as f32 * row_h;
+        let bar_half = (row_h * 0.24).clamp(1.6, 3.0);
         for k in first..last {
             let r = &d.rows[k];
             let y = row_y(k);
@@ -1453,36 +1496,41 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 let raw = r.cells.get(c).map(|s| s.as_str()).unwrap_or("");
                 let text = if col.is_id { raw.to_string() } else { shape(raw) };
                 if col.is_id {
-                    cv.fill_rect(x, y, w, ROW_H, header_bg);
+                    cv.fill_rect(x, y, w, row_h, header_bg);
                 }
                 if col.is_name {
-                    let indent = (r.level.saturating_sub(1) as f32 * 8.0).min((w * 0.45).max(0.0));
-                    cv.text_in(x + indent, y, (w - indent).max(4.0), ROW_H, FONT, bold, &text, col.align, color);
+                    let indent = (r.level.saturating_sub(1) as f32 * 7.0).min((w * 0.45).max(0.0));
+                    cv.text_in(x + indent, y, (w - indent).max(4.0), row_h, font_sz, bold, &text, col.align, color);
                 } else {
-                    cv.text_in(x, y, w, ROW_H, FONT, bold, &text, col.align, color);
+                    cv.text_in(x, y, w, row_h, font_sz, bold, &text, col.align, color);
                 }
-                cv.line(&[(x + w, y), (x + w, y + ROW_H)], grid, 0.3, None);
+                cv.line(&[(x + w, y), (x + w, y + row_h)], grid, 0.3, None);
                 x += w;
             }
-            cv.line(&[(MARGIN, y + ROW_H), (MARGIN + table_w, y + ROW_H)], grid, 0.3, None);
+            cv.line(&[(MARGIN, y + row_h), (MARGIN + table_w, y + row_h)], grid, 0.3, None);
 
             // ---- bar
-            let cy = y + ROW_H / 2.0;
+            let cy = y + row_h / 2.0;
             let x0 = xd(r.start);
             let x1 = xd(r.finish) + ppd;
             if r.summary {
                 let c = rgb(0x10, 0x10, 0x10);
-                cv.fill_rect(x0, cy - 3.0, (x1 - x0).max(1.0), 2.6, c);
-                cv.poly(&[(x0, cy - 0.5), (x0 + 3.0, cy - 0.5), (x0, cy + 3.0)], c);
-                cv.poly(&[(x1 - 3.0, cy - 0.5), (x1, cy - 0.5), (x1, cy + 3.0)], c);
+                cv.fill_rect(x0, cy - bar_half, (x1 - x0).max(1.0), (bar_half * 0.85).max(1.4), c);
+                cv.poly(&[(x0, cy - 0.5), (x0 + 2.6, cy - 0.5), (x0, cy + bar_half)], c);
+                cv.poly(&[(x1 - 2.6, cy - 0.5), (x1, cy - 0.5), (x1, cy + bar_half)], c);
             } else if r.milestone {
                 let c = rgb(0x10, 0x10, 0x10);
-                let m = 3.6;
+                let m = bar_half.max(2.4);
                 cv.poly(&[(x0, cy - m), (x0 + m, cy), (x0, cy + m), (x0 - m, cy)], c);
-                cv.text(x0 + m + 2.0, cy + 2.2, 6.0, false, &shape(&r.bar_date), ink);
+                if row_h >= 8.0 {
+                    cv.text(x0 + m + 2.0, cy + 2.0, (font_sz - 1.0).max(4.5), false, &shape(&r.bar_date), ink);
+                }
             } else {
                 let (fill, edge) = if !r.active {
                     (rgb(0xFF, 0xFF, 0xFF), rgb(0x99, 0x99, 0x99))
+                } else if d.status_legend {
+                    let (sr, sg, sb) = r.status_rgb;
+                    (rgb(sr, sg, sb), rgb(sr.saturating_sub(25), sg.saturating_sub(25), sb.saturating_sub(25)))
                 } else if r.critical && d.show_critical {
                     (rgb(0xE0, 0x30, 0x30), rgb(0xB0, 0x20, 0x20))
                 } else if r.manual {
@@ -1490,14 +1538,14 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 } else {
                     (rgb(BLUE.0, BLUE.1, BLUE.2), rgb(BLUE.0, BLUE.1, BLUE.2))
                 };
-                cv.fill_rect(x0, cy - 3.0, (x1 - x0).max(1.0), 6.0, fill);
-                cv.stroke_rect(x0, cy - 3.0, (x1 - x0).max(1.0), 6.0, edge, 0.4);
+                cv.fill_rect(x0, cy - bar_half, (x1 - x0).max(1.0), bar_half * 2.0, fill);
+                cv.stroke_rect(x0, cy - bar_half, (x1 - x0).max(1.0), bar_half * 2.0, edge, 0.4);
                 if r.percent > 0 {
                     let w = (x1 - x0) * r.percent as f32 / 100.0;
-                    cv.fill_rect(x0, cy - 0.8, w, 1.6, rgb(0x10, 0x10, 0x10));
+                    cv.fill_rect(x0, cy - 0.7, w, 1.4, rgb(0x10, 0x10, 0x10));
                 }
-                if !r.resources.is_empty() {
-                    cv.text(x1 + 3.0, cy + 2.2, 6.0, false, &shape(&r.resources), ink);
+                if !r.resources.is_empty() && row_h >= 8.5 {
+                    cv.text(x1 + 3.0, cy + 2.0, (font_sz - 1.0).max(4.5), false, &shape(&r.resources), ink);
                 }
             }
         }
@@ -1510,21 +1558,21 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                     continue;
                 }
                 let pr = &d.rows[*p];
-                let py = row_y(*p) + ROW_H / 2.0;
-                let sy = row_y(k) + ROW_H / 2.0;
-                let p_end = if pr.milestone { xd(pr.start) + 3.6 } else { xd(pr.finish) + ppd };
-                let p_start = if pr.milestone { xd(pr.start) - 3.6 } else { xd(pr.start) };
-                let s_start = if r.milestone { xd(r.start) - 3.6 } else { xd(r.start) };
-                let s_end = if r.milestone { xd(r.start) + 3.6 } else { xd(r.finish) + ppd };
+                let py = row_y(*p) + row_h / 2.0;
+                let sy = row_y(k) + row_h / 2.0;
+                let p_end = if pr.milestone { xd(pr.start) + 3.0 } else { xd(pr.finish) + ppd };
+                let p_start = if pr.milestone { xd(pr.start) - 3.0 } else { xd(pr.start) };
+                let s_start = if r.milestone { xd(r.start) - 3.0 } else { xd(r.start) };
+                let s_end = if r.milestone { xd(r.start) + 3.0 } else { xd(r.finish) + ppd };
                 let down = sy > py;
-                let edge = if down { sy - 3.2 } else { sy + 3.2 };
+                let edge = if down { sy - bar_half } else { sy + bar_half };
                 let (pts, tip, dir): (Vec<(f32, f32)>, (f32, f32), (f32, f32)) = match kind {
                     LinkType::FS if s_start >= p_end + 2.0 => {
                         let ax = s_start + 2.0;
                         (vec![(p_end, py), (ax, py), (ax, edge)], (ax, edge), (0.0, if down { 1.0 } else { -1.0 }))
                     }
                     LinkType::FS => {
-                        let mid = if down { row_y(k) } else { row_y(k) + ROW_H };
+                        let mid = if down { row_y(k) } else { row_y(k) + row_h };
                         (vec![(p_end, py), (p_end + 3.0, py), (p_end + 3.0, mid), (s_start - 4.0, mid), (s_start - 4.0, sy), (s_start, sy)], (s_start, sy), (1.0, 0.0))
                     }
                     LinkType::SS => {
@@ -1540,24 +1588,140 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                         (vec![(p_start, py), (p_start - 4.0, py), (p_start - 4.0, (py + sy) / 2.0), (rx, (py + sy) / 2.0), (rx, sy), (s_end, sy)], (s_end, sy), (-1.0, 0.0))
                     }
                 };
-                cv.line(&pts, link_c, 0.5, None);
+                cv.line(&pts, link_c, 0.45, None);
                 let (tx, ty) = tip;
                 let (dx, dy) = dir;
                 let (nx, ny) = (-dy, dx);
-                cv.poly(&[(tx, ty), (tx - dx * 2.6 + nx * 1.6, ty - dy * 2.6 + ny * 1.6), (tx - dx * 2.6 - nx * 1.6, ty - dy * 2.6 - ny * 1.6)], link_c);
+                cv.poly(&[(tx, ty), (tx - dx * 2.2 + nx * 1.4, ty - dy * 2.2 + ny * 1.4), (tx - dx * 2.2 - nx * 1.4, ty - dy * 2.2 - ny * 1.4)], link_c);
             }
         }
-        cv.stroke_rect(MARGIN, top, table_w, HEAD_H + body_h, grid, 0.5);
-        cv.stroke_rect(chart_x, top, chart_w, HEAD_H + body_h, grid, 0.5);
-        if d.signoff && page + 1 == pages {
-            signature_boxes(&mut cv, d, top + HEAD_H + body_h + 10.0, ink, grid);
+
+        // ---- Phase 3: S-Curve Overlay on printed Gantt chart
+        if d.scurve_overlay && body_h >= 24.0 {
+            if let Some(ref sc) = d.scurve {
+                if sc.ends.len() >= 2 {
+                    let y_pct = |pct: f64| body_top + body_h - 6.0 - (pct.clamp(0.0, 100.0) as f32 / 100.0) * (body_h - 12.0).max(8.0);
+                    let mut draw_pdf_curve = |vals: &[f64], col: Rgb, dash: Option<(f32, f32)>, dy_lbl: f32| {
+                        let pts: Vec<(f32, f32)> = vals
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(k, &v)| sc.ends.get(k).map(|&dt| (xd(dt).clamp(chart_x, chart_x + chart_w), y_pct(v))))
+                            .collect();
+                        if pts.len() < 2 {
+                            return;
+                        }
+                        cv.line(&pts, col, 1.1, dash);
+                        let mut last_x = f32::NEG_INFINITY;
+                        for (k, (&(px, py), &v)) in pts.iter().zip(vals.iter()).enumerate() {
+                            let is_last = k + 1 == vals.len();
+                            if is_last || (k > 0 && px - last_x >= 36.0) {
+                                let lbl = format!("{v:.1}%");
+                                let lw = cv.fonts.width(&lbl, 5.5, false);
+                                let lx = (px - lw * 0.5).clamp(chart_x + 1.0, chart_x + chart_w - lw - 1.0);
+                                cv.text(lx, (py + dy_lbl).clamp(body_top + 6.0, body_top + body_h - 2.0), 5.5, false, &lbl, col);
+                                last_x = px;
+                            }
+                        }
+                    };
+                    draw_pdf_curve(&sc.plan, rgb(0x25, 0x63, 0xEB), None, -3.0);
+                    if let Some(ref cur) = sc.current {
+                        draw_pdf_curve(cur, rgb(0xD9, 0x77, 0x06), Some((3.0, 2.0)), 6.5);
+                    }
+                    draw_pdf_curve(&sc.actual, rgb(0x10, 0x98, 0x5C), None, 6.5);
+                }
+            }
         }
 
-        // ---- footer
+        cv.stroke_rect(MARGIN, top, table_w, HEAD_H + body_h, grid, 0.5);
+        cv.stroke_rect(chart_x, top, chart_w, HEAD_H + body_h, grid, 0.5);
+
+        // ---- Phase 3: Synchronized Bottom % Summary Table on printed page
+        let mut after_y = top + HEAD_H + body_h;
+        if pct_table_h > 0.0 {
+            if let Some(ref sc) = d.scurve {
+                let ty = after_y + 4.0;
+                let th = pct_table_h - 4.0;
+                let rh = th / 5.0;
+                let total_cost: f64 = d.rows.iter().filter(|r| !r.summary && r.active).map(|r| r.cost.max(0.0)).sum();
+                let labels: [(&str, Rgb, Rgb); 5] = [
+                    (if sc.weekly { "Project Week" } else { "Project Month" }, title_bg, ink),
+                    ("% Plan (ACC)", rgb(0xEF, 0xF6, 0xFF), rgb(0x25, 0x63, 0xEB)),
+                    ("% Actual (ACC)", rgb(0xEC, 0xFD, 0xF5), rgb(0x10, 0x98, 0x5C)),
+                    ("Forecast (ACC)", rgb(0xFF, 0xFB, 0xEB), rgb(0xB4, 0x53, 0x09)),
+                    ("Cash Flow (ACC)", rgb(0xF0, 0xFD, 0xFA), rgb(0x0F, 0x76, 0x6E)),
+                ];
+                for (ridx, (lbl, bgc, fgc)) in labels.iter().enumerate() {
+                    let ry = ty + ridx as f32 * rh;
+                    cv.fill_rect(MARGIN, ry, table_w, rh, *bgc);
+                    cv.fill_rect(chart_x, ry, chart_w, rh, *bgc);
+                    cv.text_in(MARGIN + 3.0, ry, table_w - 6.0, rh, 5.5, ridx == 0, lbl, 0, *fgc);
+                    cv.line(&[(MARGIN, ry + rh), (d.page_w - MARGIN, ry + rh)], grid, 0.3, None);
+                }
+                if sc.ends.len() >= 2 {
+                    for k in 1..sc.ends.len() {
+                        let x0 = xd(sc.ends[k - 1]).clamp(chart_x, chart_x + chart_w);
+                        let x1 = xd(sc.ends[k]).clamp(chart_x, chart_x + chart_w);
+                        let w = x1 - x0;
+                        if w < 1.0 {
+                            continue;
+                        }
+                        cv.line(&[(x0, ty), (x0, ty + th)], grid, 0.3, None);
+                        if w < 14.0 {
+                            continue;
+                        }
+                        let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
+                        let plan_v = sc.plan.get(k).copied().unwrap_or(0.0);
+                        let act_v = sc.actual.get(k).copied();
+                        let fore_pct = sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(plan_v);
+                        let fore_str = if total_cost > 0.0 { format!("{:.0}", total_cost * fore_pct / 100.0) } else { format!("{fore_pct:.1}%") };
+                        let cf_str = match act_v {
+                            Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
+                            Some(av) => format!("{av:.1}%"),
+                            None => "-".into(),
+                        };
+                        let cells_t = [p_lbl, format!("{plan_v:.1}%"), act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()), fore_str, cf_str];
+                        for (ridx, txt) in cells_t.iter().enumerate() {
+                            cv.text_in(x0, ty + ridx as f32 * rh, w, rh, 5.2, ridx == 0, txt, 1, labels[ridx].2);
+                        }
+                    }
+                }
+                cv.stroke_rect(MARGIN, ty, table_w, th, grid, 0.4);
+                cv.stroke_rect(chart_x, ty, chart_w, th, grid, 0.4);
+                after_y = ty + th;
+            }
+        }
+
+        if d.signoff && page + 1 == pages {
+            signature_boxes(&mut cv, d, after_y + 8.0, ink, grid);
+        }
+
+        // ---- footer (+ Status Color Legend when Master Construction Schedule mode is on)
         let fy = d.page_h - MARGIN - 6.0;
-        cv.line(&[(MARGIN, fy - 12.0), (d.page_w - MARGIN, fy - 12.0)], grid, 0.5, None);
-        cv.text(MARGIN, fy, 7.0, false, &shape(&d.title), rgb(0x55, 0x55, 0x55));
-        let pg = trf("Page {} of {}", &[&(page + 1).to_string(), &pages.to_string()]);
+        if d.status_legend {
+            let ly = fy - 14.0;
+            let items: [(&str, Rgb); 7] = [
+                ("FINISHED", rgb(16, 152, 92)),
+                ("AHEAD", rgb(14, 165, 132)),
+                ("ON PLAN", rgb(59, 130, 246)),
+                ("DELAY", rgb(245, 158, 11)),
+                ("CRITICAL", rgb(220, 38, 38)),
+                ("NOT START", rgb(100, 149, 237)),
+                ("SUMMARY", rgb(16, 16, 16)),
+            ];
+            let mut lx = MARGIN;
+            for (lbl, col) in items {
+                cv.fill_rect(lx, ly - 5.0, 6.0, 5.0, col);
+                cv.text(lx + 8.0, ly, 6.0, false, lbl, rgb(0x44, 0x44, 0x44));
+                lx += 12.0 + cv.fonts.width(lbl, 6.0, false) + 10.0;
+            }
+        }
+        cv.line(&[(MARGIN, fy - 12.0 - legend_h), (d.page_w - MARGIN, fy - 12.0 - legend_h)], grid, 0.5, None);
+        cv.text(MARGIN, fy, 7.0, false, &shape(&format!("{} ({} - {})", d.title, d.start_text, d.finish_text)), rgb(0x55, 0x55, 0x55));
+        let pg = if d.status_legend {
+            format!("Sheet {} of {}", page + 1, pages)
+        } else {
+            trf("Page {} of {}", &[&(page + 1).to_string(), &pages.to_string()])
+        };
         let pw = cv.fonts.width(&pg, 7.0, false);
         cv.text((d.page_w - pw) / 2.0, fy, 7.0, false, &pg, rgb(0x55, 0x55, 0x55));
         let printed = shape(&trf("Printed {}", &[&d.printed]));
