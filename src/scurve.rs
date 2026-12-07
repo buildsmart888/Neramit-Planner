@@ -39,11 +39,70 @@ pub struct GroupRow {
     pub actual: f64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PeriodUnit {
+    Daily,
+    Weekly,
+    Monthly,
+    Quarterly,
+    HalfYearly,
+    Yearly,
+}
+
+impl PeriodUnit {
+    pub fn row_title(self) -> &'static str {
+        match self {
+            PeriodUnit::Daily => "Project Day",
+            PeriodUnit::Weekly => "Project Week",
+            PeriodUnit::Monthly => "Project Month",
+            PeriodUnit::Quarterly => "Project 3M (Q)",
+            PeriodUnit::HalfYearly => "Project 6M (H)",
+            PeriodUnit::Yearly => "Project Year",
+        }
+    }
+
+    pub fn col_label(self, k: usize, start: NaiveDate) -> String {
+        match self {
+            PeriodUnit::Daily => format!("D{k}"),
+            PeriodUnit::Weekly => format!("W{k}"),
+            PeriodUnit::Monthly => format!("M{k}"),
+            PeriodUnit::Quarterly => {
+                let q = (start.month() - 1) / 3 + 1;
+                format!("Q{q} {:02}", start.year() % 100)
+            }
+            PeriodUnit::HalfYearly => {
+                let h = if start.month() <= 6 { 1 } else { 2 };
+                format!("H{h} {:02}", start.year() % 100)
+            }
+            PeriodUnit::Yearly => format!("{}", start.year()),
+        }
+    }
+}
+
+/// Maps current Gantt screen zoom (`px_per_day`) to the matching S-Curve / % Table period code
+/// (`3=Daily, 1=Weekly, 2=Monthly, 4=3M, 5=6M, 6=1Y`).
+pub fn smart_period_for_ppd(ppd: f32) -> u8 {
+    if ppd >= 26.0 {
+        3 // Daily
+    } else if ppd >= 5.5 {
+        1 // Weekly
+    } else if ppd >= 1.5 {
+        2 // Monthly
+    } else if ppd >= 0.65 {
+        4 // Quarterly (3M)
+    } else if ppd >= 0.30 {
+        5 // Half-Yearly (6M)
+    } else {
+        6 // Yearly (1Y)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SCurve {
     /// period boundaries: `ends[0]` is the start (0 %), `ends[k]` the first day after period k
     pub ends: Vec<NaiveDate>,
     pub weekly: bool,
+    pub unit: PeriodUnit,
     /// cumulative %, one value per boundary
     pub plan: Vec<f64>,
     /// the current schedule, when the plan comes from a baseline
@@ -163,21 +222,67 @@ pub fn compute_with_baseline(p: &Project, status: NaiveDate, basis: u8, period: 
     let cd: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| (p.tasks[i].start, p.tasks[i].finish)).collect();
     let ad: Vec<(NaiveDate, NaiveDate)> = leaves.iter().map(|&i| actual_dates(&p.tasks[i], status)).collect();
 
-    let lo = pd.iter().chain(cd.iter()).map(|x| x.0).min().unwrap_or(p.start).min(p.start);
+    let lo = pd.iter().chain(cd.iter()).map(|x| x.0).min().unwrap_or(p.start);
     let hi = pd.iter().chain(cd.iter()).chain(ad.iter()).map(|x| x.1.max(x.0)).max().unwrap_or(lo).max(lo);
-    let weekly = match period {
-        1 => true,
-        2 => false,
-        _ => (hi - lo).num_days() <= 183,
+    let span_days = (hi - lo).num_days();
+    let unit = match period {
+        3 => PeriodUnit::Daily,
+        1 => PeriodUnit::Weekly,
+        2 => PeriodUnit::Monthly,
+        4 => PeriodUnit::Quarterly,
+        5 => PeriodUnit::HalfYearly,
+        6 => PeriodUnit::Yearly,
+        _ => {
+            if span_days <= 21 {
+                PeriodUnit::Daily
+            } else if span_days <= 183 {
+                PeriodUnit::Weekly
+            } else if span_days <= 550 {
+                PeriodUnit::Monthly
+            } else if span_days <= 1100 {
+                PeriodUnit::Quarterly
+            } else if span_days <= 2200 {
+                PeriodUnit::HalfYearly
+            } else {
+                PeriodUnit::Yearly
+            }
+        }
+    };
+    let weekly = unit == PeriodUnit::Weekly;
+    let step_next = |d: NaiveDate| -> NaiveDate {
+        match unit {
+            PeriodUnit::Daily => d + Duration::days(1),
+            PeriodUnit::Weekly => d + Duration::days(7),
+            PeriodUnit::Monthly => next_month(d),
+            PeriodUnit::Quarterly => {
+                let qm = ((d.month() - 1) / 3) * 3 + 4;
+                if qm > 12 {
+                    NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)
+                } else {
+                    NaiveDate::from_ymd_opt(d.year(), qm, 1)
+                }
+                .unwrap_or(d + Duration::days(92))
+            }
+            PeriodUnit::HalfYearly => {
+                if d.month() <= 6 {
+                    NaiveDate::from_ymd_opt(d.year(), 7, 1)
+                } else {
+                    NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)
+                }
+                .unwrap_or(d + Duration::days(183))
+            }
+            PeriodUnit::Yearly => NaiveDate::from_ymd_opt(d.year() + 1, 1, 1).unwrap_or(d + Duration::days(366)),
+        }
     };
     // period boundaries
     let mut ends = vec![lo];
-    let mut e = if weekly {
-        let ws = p.options.week_starts_on.min(6) as i64;
-        let wd = lo.weekday().num_days_from_sunday() as i64;
-        lo + Duration::days(7 - (wd - ws).rem_euclid(7))
-    } else {
-        next_month(lo)
+    let mut e = match unit {
+        PeriodUnit::Weekly => {
+            let ws = p.options.week_starts_on.min(6) as i64;
+            let wd = lo.weekday().num_days_from_sunday() as i64;
+            lo + Duration::days(7 - (wd - ws).rem_euclid(7))
+        }
+        _ => step_next(lo),
     };
     let last = hi + Duration::days(1);
     while ends.len() < 400 {
@@ -185,7 +290,7 @@ pub fn compute_with_baseline(p: &Project, status: NaiveDate, basis: u8, period: 
         if e >= last {
             break;
         }
-        e = if weekly { e + Duration::days(7) } else { next_month(e) };
+        e = step_next(e);
     }
     let days = Days::new(p, lo, (*ends.last().unwrap()).max(status + Duration::days(1)));
     let cum = |dates: &[(NaiveDate, NaiveDate)], share: &dyn Fn(usize) -> f64, at: NaiveDate| -> f64 {
@@ -234,7 +339,7 @@ pub fn compute_with_baseline(p: &Project, status: NaiveDate, basis: u8, period: 
         .into_iter()
         .map(|(g, gw, pl, ac)| GroupRow { task_uid: p.tasks[g].uid, name: p.tasks[g].name.clone(), weight: pct(gw, total), plan: pct(pl, gw), actual: pct(ac, gw) })
         .collect();
-    SCurve { ends, weekly, plan, current, actual, basis, plan_at_status, actual_at_status, groups }
+    SCurve { ends, weekly, unit, plan, current, actual, basis, plan_at_status, actual_at_status, groups }
 }
 
 #[cfg(test)]
@@ -286,5 +391,34 @@ mod tests {
         assert_eq!(s.basis, Basis::Duration);
         assert!(!s.weekly);
         assert!((s.groups[0].weight - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn all_six_period_units_compute_cleanly() {
+        let mut p = Project::new();
+        let d0 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        p.start = d0;
+        task(&mut p, "Multi-year Construction", d0, 400, 10_000_000.0, 40);
+        let status = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+        for (code, expected) in [
+            (3u8, PeriodUnit::Daily),
+            (1, PeriodUnit::Weekly),
+            (2, PeriodUnit::Monthly),
+            (4, PeriodUnit::Quarterly),
+            (5, PeriodUnit::HalfYearly),
+            (6, PeriodUnit::Yearly),
+        ] {
+            let sc = compute(&p, status, 0, code);
+            assert_eq!(sc.unit, expected);
+            assert!(sc.ends.len() >= 2);
+            assert!((sc.plan.last().copied().unwrap() - 100.0).abs() < 2.0, "code {code:?} final plan should approach 100%");
+            assert!(!sc.unit.col_label(1, sc.ends[0]).is_empty());
+        }
+        assert_eq!(smart_period_for_ppd(34.0), 3);
+        assert_eq!(smart_period_for_ppd(10.0), 1);
+        assert_eq!(smart_period_for_ppd(2.6), 2);
+        assert_eq!(smart_period_for_ppd(1.0), 4);
+        assert_eq!(smart_period_for_ppd(0.5), 5);
+        assert_eq!(smart_period_for_ppd(0.2), 6);
     }
 }

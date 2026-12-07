@@ -1645,7 +1645,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 let total_cost: f64 = d.rows.iter().filter(|r| !r.summary && r.active).map(|r| r.cost.max(0.0)).sum();
                 let has_bl = sc.current.is_some();
                 let labels: [(&str, Rgb, Rgb); 6] = [
-                    (if sc.weekly { "Project Week" } else { "Project Month" }, title_bg, ink),
+                    (sc.unit.row_title(), title_bg, ink),
                     ("% Baseline (ACC)", rgb(0xF5, 0xF5, 0xF5), rgb(0x52, 0x52, 0x5B)),
                     ("% Plan (ACC)", rgb(0xEF, 0xF6, 0xFF), rgb(0x25, 0x63, 0xEB)),
                     ("% Actual (ACC)", rgb(0xEC, 0xFD, 0xF5), rgb(0x10, 0x98, 0x5C)),
@@ -1671,7 +1671,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                         if w < 14.0 {
                             continue;
                         }
-                        let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
+                        let p_lbl = sc.unit.col_label(k, sc.ends[k - 1]);
                         let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
                         let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                         let act_v = sc.actual.get(k).copied();

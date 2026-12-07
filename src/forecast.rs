@@ -71,23 +71,80 @@ fn month_label(d: NaiveDate) -> String {
     format!("{} {:02}", M[(d.month() as usize).saturating_sub(1).min(11)], d.year() % 100)
 }
 
-fn build_periods(min_d: NaiveDate, max_d: NaiveDate, weekly: bool) -> Vec<ForecastPeriod> {
+fn build_periods(min_d: NaiveDate, max_d: NaiveDate, mode: u8) -> Vec<ForecastPeriod> {
     let mut out = Vec::new();
-    if weekly {
-        let mut cur = min_d - Duration::days(min_d.weekday().num_days_from_monday() as i64);
-        let mut idx = 1usize;
-        while cur <= max_d && out.len() < 156 {
-            let end = cur + Duration::days(6);
-            out.push(ForecastPeriod { label: format!("W{idx}"), start: cur, end });
-            cur += Duration::days(7);
-            idx += 1;
+    match mode {
+        2 => {
+            // Daily (capped at 180 days)
+            let mut cur = min_d;
+            let mut idx = 1usize;
+            while cur <= max_d && out.len() < 180 {
+                out.push(ForecastPeriod { label: format!("D{idx}"), start: cur, end: cur });
+                cur += Duration::days(1);
+                idx += 1;
+            }
         }
-    } else {
-        let mut cur = month_start(min_d);
-        while cur <= max_d && out.len() < 72 {
-            let nx = next_month(cur);
-            out.push(ForecastPeriod { label: month_label(cur), start: cur, end: nx - Duration::days(1) });
-            cur = nx;
+        1 => {
+            // Weekly
+            let mut cur = min_d - Duration::days(min_d.weekday().num_days_from_monday() as i64);
+            let mut idx = 1usize;
+            while cur <= max_d && out.len() < 156 {
+                let end = cur + Duration::days(6);
+                out.push(ForecastPeriod { label: format!("W{idx}"), start: cur, end });
+                cur += Duration::days(7);
+                idx += 1;
+            }
+        }
+        3 => {
+            // Quarterly (3M)
+            let qm = ((min_d.month() - 1) / 3) * 3 + 1;
+            let mut cur = NaiveDate::from_ymd_opt(min_d.year(), qm, 1).unwrap_or(min_d);
+            while cur <= max_d && out.len() < 40 {
+                let nqm = cur.month() + 3;
+                let nx = if nqm > 12 {
+                    NaiveDate::from_ymd_opt(cur.year() + 1, 1, 1)
+                } else {
+                    NaiveDate::from_ymd_opt(cur.year(), nqm, 1)
+                }
+                .unwrap_or(cur + Duration::days(92));
+                let q = (cur.month() - 1) / 3 + 1;
+                out.push(ForecastPeriod { label: format!("Q{q} {:02}", cur.year() % 100), start: cur, end: nx - Duration::days(1) });
+                cur = nx;
+            }
+        }
+        4 => {
+            // Half-Yearly (6M)
+            let hm = if min_d.month() <= 6 { 1 } else { 7 };
+            let mut cur = NaiveDate::from_ymd_opt(min_d.year(), hm, 1).unwrap_or(min_d);
+            while cur <= max_d && out.len() < 24 {
+                let nx = if cur.month() <= 6 {
+                    NaiveDate::from_ymd_opt(cur.year(), 7, 1)
+                } else {
+                    NaiveDate::from_ymd_opt(cur.year() + 1, 1, 1)
+                }
+                .unwrap_or(cur + Duration::days(183));
+                let h = if cur.month() <= 6 { 1 } else { 2 };
+                out.push(ForecastPeriod { label: format!("H{h} {:02}", cur.year() % 100), start: cur, end: nx - Duration::days(1) });
+                cur = nx;
+            }
+        }
+        5 => {
+            // Yearly (1Y)
+            let mut cur = NaiveDate::from_ymd_opt(min_d.year(), 1, 1).unwrap_or(min_d);
+            while cur <= max_d && out.len() < 20 {
+                let nx = NaiveDate::from_ymd_opt(cur.year() + 1, 1, 1).unwrap_or(cur + Duration::days(366));
+                out.push(ForecastPeriod { label: format!("{}", cur.year()), start: cur, end: nx - Duration::days(1) });
+                cur = nx;
+            }
+        }
+        _ => {
+            // Monthly (default 0)
+            let mut cur = month_start(min_d);
+            while cur <= max_d && out.len() < 72 {
+                let nx = next_month(cur);
+                out.push(ForecastPeriod { label: month_label(cur), start: cur, end: nx - Duration::days(1) });
+                cur = nx;
+            }
         }
     }
     if out.is_empty() {
@@ -101,7 +158,7 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
     let leaves: Vec<usize> = (0..doc.tasks.len()).filter(|&i| !doc.tasks[i].is_summary && doc.tasks[i].active).collect();
     let min_d = leaves.iter().map(|&i| doc.tasks[i].start).min().unwrap_or(doc.start);
     let max_d = leaves.iter().map(|&i| doc.tasks[i].finish).max().unwrap_or(min_d).max(min_d);
-    let periods = build_periods(min_d, max_d, doc.forecast.period_mode == 1);
+    let periods = build_periods(min_d, max_d, doc.forecast.period_mode);
     let np = periods.len();
 
     let use_cost = leaves.iter().any(|&i| doc.tasks[i].cost > 0.0);
@@ -347,11 +404,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.doc.forecast.show_scurve = !app.doc.forecast.show_scurve;
         }
         ui.separator();
-        if ui.selectable_label(app.doc.forecast.period_mode == 1, tr("Week")).clicked() {
-            app.doc.forecast.period_mode = 1;
-        }
-        if ui.selectable_label(app.doc.forecast.period_mode == 0, tr("Month")).clicked() {
-            app.doc.forecast.period_mode = 0;
+        for (m, lbl) in [(2u8, "Day"), (1, "Week"), (0, "Month"), (3, "3M"), (4, "6M"), (5, "1Y")] {
+            if ui.selectable_label(app.doc.forecast.period_mode == m, tr(lbl)).clicked() {
+                app.doc.forecast.period_mode = m;
+            }
         }
         ui.separator();
         ui.label("OP %:");

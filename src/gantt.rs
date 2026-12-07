@@ -1940,7 +1940,12 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
         return;
     }
     let cut_off = app.doc.cut_off_date();
-    let sc = crate::scurve::compute(&app.doc, cut_off, 0, app.overlay_period);
+    let eff_period = if app.overlay_period == 0 {
+        crate::scurve::smart_period_for_ppd(s.ppd)
+    } else {
+        app.overlay_period
+    };
+    let sc = crate::scurve::compute(&app.doc, cut_off, 0, eff_period);
 
     let fg_text = if theme::is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF4) } else { theme::TEXT };
     // 1. Manpower Stacked Histogram Overlay (translucent bars anchored to bottom of Gantt body)
@@ -2071,7 +2076,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
         let has_bl = sc.current.is_some();
         let row_h = tr.height() / 6.0;
         let row_defs: [(&str, Color32, Color32); 6] = [
-            (if sc.weekly { "Project Week" } else { "Project Month" }, theme::header_bg(), fg_text),
+            (sc.unit.row_title(), theme::header_bg(), fg_text),
             ("% Baseline (ACC)", if theme::is_dark() { Color32::from_rgb(0x27, 0x2A, 0x30) } else { Color32::from_rgb(0xF5, 0xF5, 0xF5) }, Color32::from_rgb(0x71, 0x71, 0x7A)),
             ("% Plan (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) }, Color32::from_rgb(0x25, 0x63, 0xEB)),
             ("% Actual (ACC)", if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) }, Color32::from_rgb(0x10, 0x98, 0x5C)),
@@ -2100,7 +2105,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
                 if w < 24.0 {
                     continue;
                 }
-                let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
+                let p_lbl = sc.unit.col_label(k, sc.ends[k - 1]);
                 let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
                 let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                 let act_v = sc.actual.get(k).copied();

@@ -572,14 +572,22 @@ fn status_legend_bar(this: &mut App, ui: &mut egui::Ui) {
     ui.label(egui::RichText::new(format!("VALUE: {}", crate::util::fmt_money(total_val))).small().strong());
     ui.add_space(8.0);
     ui.label(egui::RichText::new(format!("CRITICAL: {crit_cnt}")).small().strong().color(Color32::from_rgb(0xDC, 0x26, 0x26)));
-    ui.add_space(8.0);
-    let scale_lbl = match this.overlay_period {
-        1 => "Scale: Weekly",
-        2 => "Scale: Monthly",
-        _ => "Scale: Auto",
-    };
-    if ui.small_button(scale_lbl).on_hover_text(tr("Click to cycle S-Curve & % Table scale: Auto / Weekly / Monthly")).clicked() {
-        this.overlay_period = (this.overlay_period + 1) % 3;
+    ui.separator();
+    for (k, lbl, ppd_opt) in [
+        (0u8, "Auto", None),
+        (3, "Day", Some(34.0_f32)),
+        (1, "1W", Some(10.0_f32)),
+        (2, "1M", Some(2.6_f32)),
+        (4, "3M", Some(1.0_f32)),
+        (5, "6M", Some(0.5_f32)),
+        (6, "1Y", Some(0.25_f32)),
+    ] {
+        if ui.selectable_label(this.overlay_period == k, lbl).clicked() {
+            this.overlay_period = k;
+            if let Some(ppd) = ppd_opt {
+                this.px_per_day = ppd;
+            }
+        }
     }
 }
 

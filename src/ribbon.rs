@@ -1681,9 +1681,20 @@ fn fill_menu_items(key: &str, ui: &mut Ui, cmds: &mut Vec<Cmd>, app: &mut App, p
         }
         "scurve_period" => {
             ui.label(egui::RichText::new(tr("S-Curve & % Table Scale")).strong());
-            for (k, lbl) in [(0u8, "Auto (by duration)"), (1, "Weekly (W1, W2, ...)"), (2, "Monthly (M1, M2, ...)")] {
+            for (k, lbl, zoom_ppd) in [
+                (0u8, "Auto (Smart Zoom)", None),
+                (3, "Day (D1, D2, ...)", Some(34.0_f32)),
+                (1, "Week (W1, W2, ...)", Some(10.0_f32)),
+                (2, "Month (M1, M2, ...)", Some(2.6_f32)),
+                (4, "3 Months (Q1, Q2, ...)", Some(1.0_f32)),
+                (5, "6 Months (H1, H2, ...)", Some(0.5_f32)),
+                (6, "1 Year (2026, 2027, ...)", Some(0.25_f32)),
+            ] {
                 if ui.radio(app.overlay_period == k, tr(lbl)).clicked() {
                     app.overlay_period = k;
+                    if let Some(ppd) = zoom_ppd {
+                        app.px_per_day = ppd;
+                    }
                 }
             }
         }
