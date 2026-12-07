@@ -509,39 +509,97 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
         this.apply_construction_columns();
     }
     ui.separator();
-    // Inline Cut-Off & Target Date pickers (always synced with project when not being edited)
+    // 1-click Calendar Date Pickers for Cut-Off & Target Dates
+    let cur_cut = this.doc.cut_off_date();
+    let cur_tgt = this.doc.effective_target_date();
     ui.label(egui::RichText::new("Cut-Off:").small().color(Color32::from_rgb(0x25, 0x63, 0xEB)));
-    let r_co = ui.add(egui::TextEdit::singleline(&mut this.cut_off_buf).desired_width(78.0));
-    if r_co.lost_focus() {
-        if let Some(d) = this.parse_date(&this.cut_off_buf) {
-            this.doc.status_date = Some(d);
-            this.cut_off_buf = this.fmt_date(d);
-            this.dirty = true;
-        } else {
-            this.cut_off_buf = this.fmt_date(this.doc.cut_off_date());
-        }
-    } else if !r_co.has_focus() {
-        let want = this.fmt_date(this.doc.cut_off_date());
-        if this.cut_off_buf != want {
-            this.cut_off_buf = want;
-        }
+    if let Some(new_d) = date_picker_button(ui, "cut_off_picker", &this.fmt_date(cur_cut), cur_cut, Color32::from_rgb(0x25, 0x63, 0xEB)) {
+        this.doc.status_date = Some(new_d);
+        this.dirty = true;
     }
     ui.label(egui::RichText::new("Target:").small().color(Color32::from_rgb(0xDC, 0x26, 0x26)));
-    let r_tg = ui.add(egui::TextEdit::singleline(&mut this.target_buf).desired_width(78.0));
-    if r_tg.lost_focus() {
-        if let Some(d) = this.parse_date(&this.target_buf) {
-            this.doc.target_date = Some(d);
-            this.target_buf = this.fmt_date(d);
-            this.dirty = true;
-        } else {
-            this.target_buf = this.fmt_date(this.doc.effective_target_date());
-        }
-    } else if !r_tg.has_focus() {
-        let want = this.fmt_date(this.doc.effective_target_date());
-        if this.target_buf != want {
-            this.target_buf = want;
-        }
+    if let Some(new_d) = date_picker_button(ui, "target_picker", &this.fmt_date(cur_tgt), cur_tgt, Color32::from_rgb(0xDC, 0x26, 0x26)) {
+        this.doc.target_date = Some(new_d);
+        this.dirty = true;
     }
+}
+
+/// Compact 1-click Calendar Date Picker popup (-7d / -1d / Today / +1d / +7d + clickable month grid).
+fn date_picker_button(ui: &mut egui::Ui, id: &str, label: &str, current: chrono::NaiveDate, accent: Color32) -> Option<chrono::NaiveDate> {
+    use chrono::{Datelike, Duration, NaiveDate};
+    let mut picked: Option<NaiveDate> = None;
+    let state_id = ui.scope_id().with((id, "month"));
+    let mut view_ym: (i32, u32) = ui.ctx().data_mut(|d| *d.get_temp_mut_or(state_id, (current.year(), current.month())));
+
+    ui.menu_button(egui::RichText::new(format!("{label} ▾")).small().color(accent), |ui| {
+        ui.set_min_width(214.0);
+        ui.horizontal(|ui| {
+            if ui.small_button("-7d").clicked() { picked = Some(current - Duration::days(7)); ui.close(); }
+            if ui.small_button("-1d").clicked() { picked = Some(current - Duration::days(1)); ui.close(); }
+            if ui.small_button(tr("Today")).clicked() { picked = Some(chrono::Local::now().date_naive()); ui.close(); }
+            if ui.small_button("+1d").clicked() { picked = Some(current + Duration::days(1)); ui.close(); }
+            if ui.small_button("+7d").clicked() { picked = Some(current + Duration::days(7)); ui.close(); }
+        });
+        ui.separator();
+        // Month navigation
+        ui.horizontal(|ui| {
+            if ui.small_button("◀").clicked() {
+                view_ym = if view_ym.1 == 1 { (view_ym.0 - 1, 12) } else { (view_ym.0, view_ym.1 - 1) };
+            }
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let m_name = MONTHS[(view_ym.1 as usize).saturating_sub(1).min(11)];
+            ui.label(egui::RichText::new(format!("{m_name} {}", view_ym.0)).strong());
+            if ui.small_button("▶").clicked() {
+                view_ym = if view_ym.1 == 12 { (view_ym.0 + 1, 1) } else { (view_ym.0, view_ym.1 + 1) };
+            }
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(state_id, view_ym));
+        // 7-column calendar grid
+        egui::Grid::new((id, "grid")).spacing([2.0, 2.0]).show(ui, |ui| {
+            for wd in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+                ui.label(egui::RichText::new(wd).small().color(theme::text_dim()));
+            }
+            ui.end_row();
+            let first = NaiveDate::from_ymd_opt(view_ym.0, view_ym.1, 1).unwrap_or(current);
+            let offset = first.weekday().num_days_from_sunday() as usize;
+            let next_m = if view_ym.1 == 12 {
+                NaiveDate::from_ymd_opt(view_ym.0 + 1, 1, 1)
+            } else {
+                NaiveDate::from_ymd_opt(view_ym.0, view_ym.1 + 1, 1)
+            }
+            .unwrap_or(first + Duration::days(31));
+            let days_in_m = (next_m - first).num_days().max(28) as u32;
+            let mut col = 0usize;
+            for _ in 0..offset {
+                ui.label("");
+                col += 1;
+            }
+            for day in 1..=days_in_m {
+                if let Some(d) = NaiveDate::from_ymd_opt(view_ym.0, view_ym.1, day) {
+                    let selected = d == current;
+                    let txt = if selected {
+                        egui::RichText::new(format!("{day:2}")).small().strong().color(Color32::WHITE)
+                    } else {
+                        egui::RichText::new(format!("{day:2}")).small()
+                    };
+                    let btn = if selected {
+                        egui::Button::new(txt).fill(accent).min_size(Vec2::new(26.0, 20.0))
+                    } else {
+                        egui::Button::new(txt).frame(false).min_size(Vec2::new(26.0, 20.0))
+                    };
+                    if ui.add(btn).clicked() {
+                        picked = Some(d);
+                        ui.close();
+                    }
+                }
+                col += 1;
+                if col % 7 == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+    });
+    picked
 }
 
 /// Bottom Status Color Legend & KPI summary bar for Master Schedule mode (matching IMG_7411).

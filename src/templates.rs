@@ -104,7 +104,9 @@ pub fn build_template(id: u8, start: NaiveDate, thai: bool) -> Option<Project> {
                 ("งวดที่ 4: งานตกแต่ง", "Installment 4: Finishing", 25.0, 17),
                 ("งวดที่ 5: ส่งมอบงาน 100%", "Installment 5: Handover", 10.0, 19),
             ];
-            Some(build_from_rows("โครงการก่อสร้างบ้านพักอาศัย 2 ชั้น", "2-Story Residential House Project", start, thai, &rows, &pays))
+            let mut p = build_from_rows("โครงการก่อสร้างบ้านพักอาศัย 2 ชั้น", "2-Story Residential House Project", start, thai, &rows, &pays);
+            enrich_house_showcase(&mut p, start, thai);
+            Some(p)
         }
         11 => {
             let rows = [
@@ -226,6 +228,222 @@ mod tests {
         assert_eq!(loaded.tasks.len(), p.tasks.len());
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Enriches Template 10 (2-Story Residential House) with a complete, ready-to-explore showcase:
+/// Project Metadata, Resources & Assignments (Manpower), BOQ qty/unit/price, Baseline 0 + schedule
+/// variance, Cut-Off & Target dates, mixed progress statuses (Finished/Delay/Ahead/Not Start),
+/// Physical %, Payment Schedule (VAT/WHT/Advance/Retention + Paid Installment 1), Variation Orders,
+/// Risk Register, Daily Site Logs, and Forecast Worksheet (Prelim/OP/VAT/Synced Cash Flow).
+fn enrich_house_showcase(p: &mut Project, start: NaiveDate, thai: bool) {
+    use crate::model::{Assignment, Baseline, Resource, RiskItem, RiskStatus, SiteLogEntry, VariationOrder, VoStatus, WeatherKind};
+    use chrono::Duration;
+
+    // 1. Construction project header metadata
+    p.owner = if thai { "คุณสมชาย ใจดี (เจ้าของโครงการ)" } else { "Mr. Somchai Jaidee (Owner)" }.into();
+    p.contractor = if thai { "บจก. บิลด์สมาร์ท คอนสตรัคชั่น" } else { "BuildSmart Construction Co., Ltd." }.into();
+    p.consultant = if thai { "บจก. สยาม เอ็นจิเนียริ่ง คอนซัลแตนท์" } else { "Siam Engineering Consultant" }.into();
+    p.location = if thai { "นนทบุรี, ประเทศไทย" } else { "Nonthaburi, Thailand" }.into();
+    p.manager = if thai { "วิศวกร วิชัย" } else { "Eng. Wichai" }.into();
+
+    // 2. Work resources (teams) for Manpower Histogram, Resource Sheet & Resource Usage
+    let res_defs = [
+        ("ทีมฐานรากและเสาเข็ม", "Foundation Crew", "Civil", 400.0, 2.0),
+        ("ทีมโครงสร้าง คสล.", "RC Structure Crew", "Structure", 600.0, 4.0),
+        ("ทีมสถาปัตย์และก่อฉาบ", "Architecture Crew", "Arch", 500.0, 3.0),
+        ("ทีมงานระบบ MEP", "MEP Systems Crew", "MEP", 650.0, 2.0),
+    ];
+    let mut r_uids = Vec::new();
+    for (th, en, grp, rate, max_u) in res_defs {
+        let uid = p.next_res_uid;
+        p.next_res_uid += 1;
+        let mut r = Resource::new(uid, if thai { th } else { en });
+        r.group = grp.into();
+        r.std_rate = rate;
+        r.max_units = max_u;
+        p.resources.push(r);
+        r_uids.push(uid);
+    }
+
+    // 3. Assign resources + BOQ quantities/units/unit_price to leaf tasks
+    let boq_specs: &[(usize, f64, &str, &str, usize, f64)] = &[
+        (1, 1.0, "งาน", "LS", 0, 2.0),
+        (2, 24.0, "ต้น", "Piles", 0, 3.0),
+        (5, 140.0, "ตร.ม.", "m2", 1, 4.0),
+        (6, 135.0, "ตร.ม.", "m2", 1, 4.0),
+        (7, 160.0, "ตร.ม.", "m2", 1, 3.0),
+        (10, 320.0, "ตร.ม.", "m2", 2, 4.0),
+        (11, 1.0, "ระบบ", "Sys", 3, 3.0),
+        (14, 275.0, "ตร.ม.", "m2", 2, 4.0),
+        (15, 320.0, "ตร.ม.", "m2", 2, 3.0),
+        (17, 1.0, "งาน", "LS", 2, 2.0),
+    ];
+    for &(idx, qty, u_th, u_en, ridx, units) in boq_specs {
+        if let Some(t) = p.tasks.get_mut(idx) {
+            t.boq_qty = qty;
+            t.boq_unit = if thai { u_th } else { u_en }.into();
+            if qty > 0.0 {
+                t.boq_unit_price = t.fixed_cost / qty;
+            }
+            if let Some(&ruid) = r_uids.get(ridx) {
+                t.assignments.push(Assignment { res_uid: ruid, units, work_min: -1, cost: 0.0 });
+            }
+        }
+    }
+    let _ = crate::schedule::schedule(p);
+
+    // 4. Save Baseline 0 across all tasks (before introducing realistic mid-project schedule variance)
+    let saved_at = start.and_hms_opt(8, 0, 0).unwrap();
+    for t in &mut p.tasks {
+        let bs = t.start_dt.or_else(|| Some(t.start.and_hms_opt(8, 0, 0).unwrap()));
+        let bf = t.finish_dt.or_else(|| Some(t.finish.and_hms_opt(17, 0, 0).unwrap()));
+        t.set_baseline(Baseline {
+            number: 0,
+            start: bs,
+            finish: bf,
+            dur_min: Some(t.dur_min),
+            work_min: Some(t.work_min),
+            cost: Some(t.cost),
+            ..Default::default()
+        });
+    }
+    p.baseline_saved.push((0, saved_at));
+
+    // 5. Introduce realistic mid-project variance (+4 days on 1st floor structure) + progress + Cut-Off & Target dates
+    if let Some(t) = p.tasks.get_mut(5) {
+        t.dur_min += 4 * 480;
+        t.duration += 4;
+    }
+    let _ = crate::schedule::schedule(p);
+
+    let cut_off = start + Duration::days(32);
+    p.status_date = Some(cut_off);
+    p.target_date = Some(cut_off + Duration::days(14));
+    // Finished: Site Prep & Foundation (rows 1, 2, 3)
+    for idx in [1usize, 2, 3] {
+        if let Some(t) = p.tasks.get_mut(idx) {
+            t.percent_complete = 100;
+            t.physical_percent = 100;
+        }
+    }
+    // In-progress (Delay): 1st floor structure (row 5)
+    if let Some(t) = p.tasks.get_mut(5) {
+        t.percent_complete = 55;
+        t.physical_percent = 50;
+    }
+    // Early start (Ahead): 2nd floor structure prep (row 6)
+    if let Some(t) = p.tasks.get_mut(6) {
+        t.percent_complete = 15;
+        t.physical_percent = 15;
+    }
+    let _ = crate::schedule::schedule(p);
+
+    // 6. Payment Schedule: VAT 7%, WHT 3%, Advance 10%, Retention 5%, Installment 1 Paid
+    p.payments.vat_pct = 7.0;
+    p.payments.wht_pct = 3.0;
+    p.payments.advance_pct = 10.0;
+    p.payments.retention_pct = 5.0;
+    if let Some(first_pay) = p.payments.items.first_mut() {
+        first_pay.paid = true;
+    }
+
+    // 7. Variation Orders (1 Approved + 1 Pending)
+    p.variations.push(VariationOrder {
+        id: 1,
+        code: "VO-001".into(),
+        title: if thai { "ขยายระเบียงชั้น 2 และเพิ่มกันสาด" } else { "2nd Floor Balcony Extension & Canopy" }.into(),
+        amount: 180_000.0,
+        days_impact: 4,
+        status: VoStatus::Approved,
+        date: Some(start + Duration::days(24)),
+        note: if thai { "เจ้าของโครงการอนุมัติแบบปรับปรุง Rev.02" } else { "Owner approved Rev.02 drawing" }.into(),
+    });
+    p.variations.push(VariationOrder {
+        id: 2,
+        code: "VO-002".into(),
+        title: if thai { "อัปเกรดกระเบื้องแกรนิตโต้ห้องรับแขก" } else { "Living Room Granito Tile Upgrade" }.into(),
+        amount: 65_000.0,
+        days_impact: 0,
+        status: VoStatus::Proposed,
+        date: Some(cut_off),
+        note: if thai { "รอเสนอราคาและอนุมัติ" } else { "Pending quotation approval" }.into(),
+    });
+
+    // 8. Risk Register (High / Medium / Low)
+    let t5_uid = p.tasks.get(5).map(|t| t.uid);
+    let t11_uid = p.tasks.get(11).map(|t| t.uid);
+    p.risks.push(RiskItem {
+        id: 1,
+        title: if thai { "ฝนตกหนักช่วงเทคอนกรีตโครงสร้างชั้น 1" } else { "Heavy rain during 1st floor concrete pour" }.into(),
+        category: "Weather".into(),
+        probability: 4,
+        impact: 4,
+        owner: if thai { "โฟร์แมนโครงสร้าง" } else { "Structure Foreman" }.into(),
+        mitigation: if thai { "เตรียมผ้าใบคลุมและนัดรถปูนช่วงเช้า" } else { "Prepare tarps and schedule morning concrete delivery" }.into(),
+        status: RiskStatus::Open,
+        task_uid: t5_uid,
+    });
+    p.risks.push(RiskItem {
+        id: 2,
+        title: if thai { "ราคาเหล็กเส้นและปูนซีเมนต์ปรับตัวสูงขึ้น" } else { "Rebar & cement price escalation" }.into(),
+        category: "Cost".into(),
+        probability: 3,
+        impact: 4,
+        owner: if thai { "ฝ่ายจัดซื้อ" } else { "Procurement" }.into(),
+        mitigation: if thai { "ล็อกราคาสั่งซื้อล่วงหน้ากับซัพพลายเออร์" } else { "Lock bulk supply contract early" }.into(),
+        status: RiskStatus::Mitigated,
+        task_uid: t5_uid,
+    });
+    p.risks.push(RiskItem {
+        id: 3,
+        title: if thai { "รอการไฟฟ้านครหลวงอนุมัติมิเตอร์ถาวร" } else { "Utility permanent meter approval lead time" }.into(),
+        category: "Permit".into(),
+        probability: 2,
+        impact: 3,
+        owner: if thai { "วิศวกรระบบ MEP" } else { "MEP Engineer" }.into(),
+        mitigation: if thai { "ยื่นเอกสารล่วงหน้า 45 วันก่อนส่งมอบ" } else { "Submit application 45 days before handover" }.into(),
+        status: RiskStatus::Open,
+        task_uid: t11_uid,
+    });
+
+    // 9. Daily Site Logs (Weather, Rain Delay, Manpower)
+    p.site_logs.push(SiteLogEntry {
+        id: 1,
+        date: cut_off - Duration::days(2),
+        weather: WeatherKind::Clear,
+        rain_delay_hours: 0.0,
+        workers_count: 14,
+        equipment_count: 2,
+        work_done: if thai { "ผูกเหล็กเสาชั้น 1 และตั้งแบบหล่อคานครบ 80%" } else { "1st floor column rebar & 80% beam formwork" }.into(),
+        issues: String::new(),
+    });
+    p.site_logs.push(SiteLogEntry {
+        id: 2,
+        date: cut_off - Duration::days(1),
+        weather: WeatherKind::HeavyRain,
+        rain_delay_hours: 3.5,
+        workers_count: 12,
+        equipment_count: 2,
+        work_done: if thai { "ตรวจแนวตั้งเสาและสูบน้ำออกจากหลุมฐานราก" } else { "Column plumb check & dewatering" }.into(),
+        issues: if thai { "ฝนตกหนักช่วงบ่าย เลื่อนเทปูนเป็นวันพรุ่งนี้" } else { "Afternoon heavy rain delayed concrete pour" }.into(),
+    });
+    p.site_logs.push(SiteLogEntry {
+        id: 3,
+        date: cut_off,
+        weather: WeatherKind::Cloudy,
+        rain_delay_hours: 0.0,
+        workers_count: 16,
+        equipment_count: 3,
+        work_done: if thai { "เทคอนกรีตเสาชั้น 1 และเก็บตัวอย่างลูกปูนทดสอบแรงอัด" } else { "Poured 1st floor columns & took cylinder test samples" }.into(),
+        issues: String::new(),
+    });
+
+    // 10. Forecast Worksheet defaults (Prelim + OP% + VAT% + Sync Paid Installment 1)
+    p.forecast.prelim_budget = 200_000.0;
+    p.forecast.op_pct = 10.0;
+    p.forecast.vat_pct = 7.0;
+    p.forecast.show_scurve = true;
+    crate::forecast::sync_from_payments(p);
 }
 
 /// Directory storing user-saved custom project templates (`%APPDATA%\Neramit Planner\templates` on Windows).
