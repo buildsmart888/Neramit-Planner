@@ -504,13 +504,7 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
         this.apply_construction_columns();
     }
     ui.separator();
-    // Inline Cut-Off & Target Date pickers
-    if this.cut_off_buf.is_empty() {
-        this.cut_off_buf = this.fmt_date(this.doc.cut_off_date());
-    }
-    if this.target_buf.is_empty() {
-        this.target_buf = this.fmt_date(this.doc.effective_target_date());
-    }
+    // Inline Cut-Off & Target Date pickers (always synced with project when not being edited)
     ui.label(egui::RichText::new("Cut-Off:").small().color(Color32::from_rgb(0x25, 0x63, 0xEB)));
     let r_co = ui.add(egui::TextEdit::singleline(&mut this.cut_off_buf).desired_width(78.0));
     if r_co.lost_focus() {
@@ -520,6 +514,11 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
             this.dirty = true;
         } else {
             this.cut_off_buf = this.fmt_date(this.doc.cut_off_date());
+        }
+    } else if !r_co.has_focus() {
+        let want = this.fmt_date(this.doc.cut_off_date());
+        if this.cut_off_buf != want {
+            this.cut_off_buf = want;
         }
     }
     ui.label(egui::RichText::new("Target:").small().color(Color32::from_rgb(0xDC, 0x26, 0x26)));
@@ -531,6 +530,11 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
             this.dirty = true;
         } else {
             this.target_buf = this.fmt_date(this.doc.effective_target_date());
+        }
+    } else if !r_tg.has_focus() {
+        let want = this.fmt_date(this.doc.effective_target_date());
+        if this.target_buf != want {
+            this.target_buf = want;
         }
     }
 }

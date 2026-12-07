@@ -275,8 +275,60 @@ pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
     }
 }
 
+/// Exports the computed Forecast Worksheet as UTF-8 BOM CSV (Excel-friendly for Thai text).
+pub fn export_csv(ws: &ForecastWorksheet) -> String {
+    let mut out = String::from("\u{FEFF}WBS,Task Name,Start,Finish,Budget,% Weight");
+    for p in &ws.periods {
+        out.push(',');
+        out.push_str(&p.label);
+    }
+    out.push('\n');
+    let esc = |s: &str| {
+        if s.contains(',') || s.contains('"') || s.contains('\n') {
+            format!("\"{}\"", s.replace('"', "\"\""))
+        } else {
+            s.to_string()
+        }
+    };
+    for r in &ws.rows {
+        out.push_str(&format!("{},{},{},{},{:.2},{:.2}%", esc(&r.wbs), esc(&r.name), r.start, r.finish, r.budget, r.weight_pct));
+        for &pct in &r.period_pct {
+            out.push_str(&format!(",{pct:.2}%"));
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!(",PRELIM,,,{:.2},{:.2}%", ws.prelim_budget, ws.prelim_weight_pct));
+    for &pct in &ws.prelim_period_pct {
+        out.push_str(&format!(",{pct:.2}%"));
+    }
+    out.push('\n');
+    let push_series = |out: &mut String, title: &str, total: &str, vals: &[f64], is_pct: bool| {
+        out.push_str(&format!(",{title},,,{total},"));
+        for &v in vals {
+            if is_pct {
+                out.push_str(&format!(",{v:.2}%"));
+            } else {
+                out.push_str(&format!(",{v:.2}"));
+            }
+        }
+        out.push('\n');
+    };
+    push_series(&mut out, "FORECAST PROGRESS (%)", "100.00%", &ws.forecast_pct, true);
+    push_series(&mut out, "ACC. FORECAST PROGRESS (%)", "100.00%", &ws.acc_forecast_pct, true);
+    push_series(&mut out, "TASK + PRELIM FORECAST (THB)", &format!("{:.2}", ws.total_budget), &ws.task_plus_prelim_thb, false);
+    push_series(&mut out, "ADJUSTMENT (OP + VAT)", &format!("{:.2}", ws.adjustment_thb.iter().sum::<f64>()), &ws.adjustment_thb, false);
+    let net_tot = ws.acc_net_forecast_thb.last().copied().unwrap_or(0.0);
+    push_series(&mut out, "NET FORECAST (THB)", &format!("{net_tot:.2}"), &ws.net_forecast_thb, false);
+    push_series(&mut out, "ACC. NET FORECAST (THB)", &format!("{net_tot:.2}"), &ws.acc_net_forecast_thb, false);
+    let cf_tot = ws.acc_actual_cf_thb.last().copied().unwrap_or(0.0);
+    push_series(&mut out, "CASH FLOW ACTUAL (THB)", &format!("{cf_tot:.2}"), &ws.actual_cf_thb, false);
+    push_series(&mut out, "CASH FLOW ACTUAL (ACC.)", &format!("{cf_tot:.2}"), &ws.acc_actual_cf_thb, false);
+    out
+}
+
 /// Interactive Financial Forecast Worksheet UI (Report > Cost > Forecast Worksheet).
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let mut want_csv = false;
     // Top toolbar
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(tr("FORECAST WORKSHEET")).size(16.0).strong().color(theme::accent()));
@@ -310,10 +362,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if ui.add(egui::DragValue::new(&mut app.doc.forecast.vat_pct).range(0.0..=20.0).speed(0.5).fixed_decimals(2)).changed() {
             app.dirty = true;
         }
+        ui.separator();
+        if ui.button(tr("Export CSV")).clicked() {
+            want_csv = true;
+        }
     });
     ui.add_space(4.0);
 
     let ws = compute_worksheet(&app.doc);
+    if want_csv {
+        if let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("Forecast-Worksheet.csv").save_file() {
+            match std::fs::write(&path, export_csv(&ws)) {
+                Ok(()) => app.status = format!("Exported {}", path.display()),
+                Err(e) => app.show_error(format!("Cannot export CSV: {e}")),
+            }
+        }
+    }
     let np = ws.periods.len();
     // Ensure editable vectors match period count
     if app.doc.forecast.prelim_weights.len() < np {
@@ -608,5 +672,10 @@ mod tests {
         // 1,200,000 * 1.10 (OP) * 1.07 (VAT) = 1,412,400
         assert!((ws.acc_net_forecast_thb.last().copied().unwrap() - 1_412_400.0).abs() < 1.0);
         assert!((ws.acc_actual_cf_thb.last().copied().unwrap() - 350_000.0).abs() < 1e-6);
+        let csv = export_csv(&ws);
+        assert!(csv.starts_with('\u{FEFF}'));
+        assert!(csv.contains("PRELIM"));
+        assert!(csv.contains("NET FORECAST (THB)"));
+        assert!(csv.contains("1412400.00"));
     }
 }

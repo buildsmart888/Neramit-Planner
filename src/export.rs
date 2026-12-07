@@ -1373,7 +1373,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         }
     }
     let top = MARGIN + if d.status_legend { 42.0 } else if d.subtitle.is_empty() { 34.0 } else { 44.0 };
-    let pct_table_h = if d.percent_table && d.scurve.is_some() { 56.0 } else { 0.0 };
+    let pct_table_h = if d.percent_table && d.scurve.is_some() { 66.0 } else { 0.0 };
     let legend_h = if d.status_legend { 14.0 } else { 0.0 };
     let footer_h = 22.0 + legend_h;
     let chart_x = MARGIN + table_w + 2.0;
@@ -1635,16 +1635,18 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         cv.stroke_rect(MARGIN, top, table_w, HEAD_H + body_h, grid, 0.5);
         cv.stroke_rect(chart_x, top, chart_w, HEAD_H + body_h, grid, 0.5);
 
-        // ---- Phase 3: Synchronized Bottom % Summary Table on printed page
+        // ---- Phase 3: Synchronized Bottom % Summary Table on printed page (6 rows incl. % Baseline)
         let mut after_y = top + HEAD_H + body_h;
         if pct_table_h > 0.0 {
             if let Some(ref sc) = d.scurve {
                 let ty = after_y + 4.0;
                 let th = pct_table_h - 4.0;
-                let rh = th / 5.0;
+                let rh = th / 6.0;
                 let total_cost: f64 = d.rows.iter().filter(|r| !r.summary && r.active).map(|r| r.cost.max(0.0)).sum();
-                let labels: [(&str, Rgb, Rgb); 5] = [
+                let has_bl = sc.current.is_some();
+                let labels: [(&str, Rgb, Rgb); 6] = [
                     (if sc.weekly { "Project Week" } else { "Project Month" }, title_bg, ink),
+                    ("% Baseline (ACC)", rgb(0xF5, 0xF5, 0xF5), rgb(0x52, 0x52, 0x5B)),
                     ("% Plan (ACC)", rgb(0xEF, 0xF6, 0xFF), rgb(0x25, 0x63, 0xEB)),
                     ("% Actual (ACC)", rgb(0xEC, 0xFD, 0xF5), rgb(0x10, 0x98, 0x5C)),
                     ("Forecast (ACC)", rgb(0xFF, 0xFB, 0xEB), rgb(0xB4, 0x53, 0x09)),
@@ -1654,7 +1656,7 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                     let ry = ty + ridx as f32 * rh;
                     cv.fill_rect(MARGIN, ry, table_w, rh, *bgc);
                     cv.fill_rect(chart_x, ry, chart_w, rh, *bgc);
-                    cv.text_in(MARGIN + 3.0, ry, table_w - 6.0, rh, 5.5, ridx == 0, lbl, 0, *fgc);
+                    cv.text_in(MARGIN + 3.0, ry, table_w - 6.0, rh, 5.2, ridx == 0, lbl, 0, *fgc);
                     cv.line(&[(MARGIN, ry + rh), (d.page_w - MARGIN, ry + rh)], grid, 0.3, None);
                 }
                 if sc.ends.len() >= 2 {
@@ -1670,18 +1672,18 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                             continue;
                         }
                         let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
-                        let plan_v = sc.plan.get(k).copied().unwrap_or(0.0);
+                        let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
+                        let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                         let act_v = sc.actual.get(k).copied();
-                        let fore_pct = sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(plan_v);
-                        let fore_str = if total_cost > 0.0 { format!("{:.0}", total_cost * fore_pct / 100.0) } else { format!("{fore_pct:.1}%") };
+                        let fore_str = if total_cost > 0.0 { format!("{:.0}", total_cost * plan_v / 100.0) } else { format!("{plan_v:.1}%") };
                         let cf_str = match act_v {
                             Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
                             Some(av) => format!("{av:.1}%"),
                             None => "-".into(),
                         };
-                        let cells_t = [p_lbl, format!("{plan_v:.1}%"), act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()), fore_str, cf_str];
+                        let cells_t = [p_lbl, bl_str, format!("{plan_v:.1}%"), act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()), fore_str, cf_str];
                         for (ridx, txt) in cells_t.iter().enumerate() {
-                            cv.text_in(x0, ty + ridx as f32 * rh, w, rh, 5.2, ridx == 0, txt, 1, labels[ridx].2);
+                            cv.text_in(x0, ty + ridx as f32 * rh, w, rh, 5.0, ridx == 0, txt, 1, labels[ridx].2);
                         }
                     }
                 }
@@ -2715,6 +2717,53 @@ mod tests {
         assert!(!prev.is_empty());
         let pdf = pdf_bytes(&d);
         assert!(pdf.starts_with(b"%PDF-1.4"));
+    }
+
+    #[test]
+    fn master_construction_schedule_pdf_one_page() {
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::with_ctx(&ctx, None);
+        let mut p = crate::templates::build_template(10, NaiveDate::from_ymd_opt(2026, 2, 2).unwrap(), true).unwrap(); // Thai 2-Storey House template
+        p.title = "โครงการก่อสร้างอาคารสำนักงาน 4 ชั้น (BKK)".into();
+        p.owner = "บจก. เนรมิต ดีเวลลอปเม้นท์".into();
+        p.contractor = "บจก. บิลด์สมาร์ท คอนสตรัคชั่น".into();
+        p.consultant = "บจก. สยาม คอนซัลแตนท์".into();
+        p.location = "กรุงเทพมหานคร".into();
+        let min_s = p.tasks.iter().map(|t| t.start).min().unwrap_or(p.start);
+        let cut = min_s + Duration::days(35);
+        p.status_date = Some(cut);
+        p.target_date = Some(cut + Duration::days(14));
+        for t in &mut p.tasks {
+            if !t.is_summary {
+                if t.finish <= cut {
+                    t.percent_complete = 100;
+                } else if t.start <= cut {
+                    t.percent_complete = 45;
+                }
+            }
+        }
+        app.doc = p;
+        app.recalc();
+        app.apply_construction_columns();
+        app.print.paper = 1; // A3 Landscape
+        app.print.landscape = true;
+        app.print.fit_one_page = true;
+        app.print.scurve_overlay = true;
+        app.print.percent_table = true;
+        app.print.status_legend = true;
+        app.print.signoff = false;
+
+        let d = app.print_data();
+        assert!(d.fit_one_page && d.scurve_overlay && d.percent_table && d.status_legend);
+        assert!(d.meta_line.contains("OWNER:"));
+        let prev = preview(&d);
+        assert_eq!(prev.len(), 1, "Fit to 1 Page must produce exactly 1 sheet");
+        let pdf = pdf_bytes(&d);
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        assert!(pdf.len() > 5000);
+        if let Ok(out_path) = std::env::var("NERAMIT_WRITE_SAMPLE_PDF") {
+            let _ = std::fs::write(&out_path, &pdf);
+        }
     }
 
     struct NullOutline;

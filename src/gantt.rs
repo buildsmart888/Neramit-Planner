@@ -711,8 +711,8 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         Some(b) => Rect::from_min_max(Pos2::new(body.left(), b.bottom()), body.max),
         None => body,
     };
-    let pct_table_rect = if app.show_percent_table && body.height() > 160.0 {
-        Some(Rect::from_min_max(Pos2::new(body.left(), body.bottom() - 104.0), body.max))
+    let pct_table_rect = if app.show_percent_table && body.height() > 180.0 {
+        Some(Rect::from_min_max(Pos2::new(body.left(), body.bottom() - 120.0), body.max))
     } else {
         None
     };
@@ -1084,6 +1084,7 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
             }
             // bar text: left, right, top, bottom, inside
             let marker_w = if look.start.shape != crate::format::EndShape::None { bar_h / 2.0 } else { 0.0 };
+            let mut right_end_x = x1 + marker_w + 4.0;
             for (k, field) in texts.iter().enumerate() {
                 if *field == BarText::None {
                     continue;
@@ -1102,7 +1103,8 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                         bp.text(Pos2::new(x0 - marker_w - 4.0, cy), Align2::RIGHT_CENTER, value, font, color);
                     }
                     1 => {
-                        bp.text(Pos2::new(x1 + marker_w + 4.0, cy), Align2::LEFT_CENTER, value, font, color);
+                        let tr_rect = bp.text(Pos2::new(x1 + marker_w + 4.0, cy), Align2::LEFT_CENTER, value, font, color);
+                        right_end_x = tr_rect.right() + 6.0;
                     }
                     2 => {
                         bp.text(Pos2::new((x0 + x1) / 2.0, cy - bar_h / 2.0 - 1.0), Align2::CENTER_BOTTOM, value, font, color);
@@ -1117,6 +1119,11 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                         }
                     }
                 }
+            }
+            if app.status_bar_colors && is_main && !t.is_milestone() && t.active {
+                let plan_p = app.doc.task_plan_pct_at(i, app.doc.cut_off_date());
+                let p_rect = bp.text(Pos2::new(right_end_x, cy), Align2::LEFT_CENTER, format!("P {plan_p:.1}%"), FontId::proportional(9.5), Color32::from_rgb(0x25, 0x63, 0xEB));
+                bp.text(Pos2::new(p_rect.right() + 5.0, cy), Align2::LEFT_CENTER, format!("A {}%", t.percent_complete), FontId::proportional(9.5), Color32::from_rgb(0x10, 0x98, 0x5C));
             }
         }
     }
@@ -2061,9 +2068,11 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
         tp.hline(tr.x_range(), tr.top(), Stroke::new(1.5, theme::accent()));
 
         let total_cost: f64 = app.doc.tasks.iter().filter(|t| !t.is_summary && t.active).map(|t| t.cost.max(0.0)).sum();
-        let row_h = tr.height() / 5.0;
-        let row_defs: [(&str, Color32, Color32); 5] = [
+        let has_bl = sc.current.is_some();
+        let row_h = tr.height() / 6.0;
+        let row_defs: [(&str, Color32, Color32); 6] = [
             (if sc.weekly { "Project Week" } else { "Project Month" }, theme::header_bg(), fg_text),
+            ("% Baseline (ACC)", if theme::is_dark() { Color32::from_rgb(0x27, 0x2A, 0x30) } else { Color32::from_rgb(0xF5, 0xF5, 0xF5) }, Color32::from_rgb(0x71, 0x71, 0x7A)),
             ("% Plan (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) }, Color32::from_rgb(0x25, 0x63, 0xEB)),
             ("% Actual (ACC)", if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) }, Color32::from_rgb(0x10, 0x98, 0x5C)),
             ("Forecast (ACC)", if theme::is_dark() { Color32::from_rgb(0x33, 0x29, 0x1B) } else { Color32::from_rgb(0xFF, 0xFB, 0xEB) }, Color32::from_rgb(0xB4, 0x53, 0x09)),
@@ -2077,7 +2086,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
             tp.hline(tr.x_range(), y0 + row_h, Stroke::new(0.5, border));
         }
 
-        let label_w = 104.0;
+        let label_w = 112.0;
         if sc.ends.len() >= 2 {
             for k in 1..sc.ends.len() {
                 let x0 = s.x(sc.ends[k - 1]);
@@ -2092,13 +2101,13 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
                     continue;
                 }
                 let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
-                let plan_v = sc.plan.get(k).copied().unwrap_or(0.0);
+                let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
+                let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                 let act_v = sc.actual.get(k).copied();
-                let fore_pct = sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(plan_v);
                 let fore_str = if total_cost > 0.0 {
-                    format!("{:.0}", total_cost * fore_pct / 100.0)
+                    format!("{:.0}", total_cost * plan_v / 100.0)
                 } else {
-                    format!("{fore_pct:.1}%")
+                    format!("{plan_v:.1}%")
                 };
                 let cf_str = match act_v {
                     Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
@@ -2107,6 +2116,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
                 };
                 let vals = [
                     p_lbl,
+                    bl_str,
                     format!("{plan_v:.1}%"),
                     act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()),
                     fore_str,
@@ -2114,7 +2124,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
                 ];
                 for (ridx, txt) in vals.iter().enumerate() {
                     let cy = tr.top() + (ridx as f32 + 0.5) * row_h;
-                    tp.text(Pos2::new(cx, cy), Align2::CENTER_CENTER, txt, FontId::proportional(9.5), row_defs[ridx].2);
+                    tp.text(Pos2::new(cx, cy), Align2::CENTER_CENTER, txt, FontId::proportional(9.2), row_defs[ridx].2);
                 }
             }
         }
