@@ -121,6 +121,9 @@ pub struct ExportData {
     pub percent_table: bool,
     pub status_legend: bool,
     pub meta_line: String,
+    /// Synced financial series (Prelim/OP/VAT + Forecast Worksheet / Paid Payments) for Bottom % Table
+    pub forecast_acc_thb: Vec<f64>,
+    pub cashflow_acc_thb: Vec<Option<f64>>,
 }
 
 impl ExportData {
@@ -287,6 +290,14 @@ impl ExportData {
         meta_parts.push(format!("LOCATION: {}", if doc.location.trim().is_empty() { "-" } else { doc.location.trim() }));
         let meta_line = meta_parts.join("   /   ");
 
+        let (forecast_acc_thb, cashflow_acc_thb) = match scurve.as_ref() {
+            Some(sc) => {
+                let plan_series: &[f64] = sc.current.as_deref().unwrap_or(&sc.plan);
+                crate::forecast::bottom_table_financials(doc, &sc.ends, plan_series, &sc.actual)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+
         ExportData {
             title,
             start,
@@ -315,6 +326,8 @@ impl ExportData {
             percent_table: app.print.percent_table || app.show_percent_table,
             status_legend: app.print.status_legend || app.status_bar_colors,
             meta_line,
+            forecast_acc_thb,
+            cashflow_acc_thb,
         }
     }
 }
@@ -1642,8 +1655,8 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 let ty = after_y + 4.0;
                 let th = pct_table_h - 4.0;
                 let rh = th / 6.0;
-                let total_cost: f64 = d.rows.iter().filter(|r| !r.summary && r.active).map(|r| r.cost.max(0.0)).sum();
                 let has_bl = sc.current.is_some();
+                let has_money = d.forecast_acc_thb.iter().any(|&v| v > 0.0) || d.cashflow_acc_thb.iter().flatten().any(|&v| v > 0.0);
                 let labels: [(&str, Rgb, Rgb); 6] = [
                     (sc.unit.row_title(), title_bg, ink),
                     ("% Baseline (ACC)", rgb(0xF5, 0xF5, 0xF5), rgb(0x52, 0x52, 0x5B)),
@@ -1675,10 +1688,14 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                         let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
                         let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
                         let act_v = sc.actual.get(k).copied();
-                        let fore_str = if total_cost > 0.0 { format!("{:.0}", total_cost * plan_v / 100.0) } else { format!("{plan_v:.1}%") };
-                        let cf_str = match act_v {
-                            Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
-                            Some(av) => format!("{av:.1}%"),
+                        let fore_str = if has_money {
+                            format!("{:.0}", d.forecast_acc_thb.get(k).copied().unwrap_or(0.0))
+                        } else {
+                            format!("{plan_v:.1}%")
+                        };
+                        let cf_str = match d.cashflow_acc_thb.get(k).copied().flatten() {
+                            Some(v) if has_money => format!("{v:.0}"),
+                            Some(_) => act_v.map(|av| format!("{av:.1}%")).unwrap_or_else(|| "-".into()),
                             None => "-".into(),
                         };
                         let cells_t = [p_lbl, bl_str, format!("{plan_v:.1}%"), act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()), fore_str, cf_str];

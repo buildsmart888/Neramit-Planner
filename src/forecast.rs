@@ -383,9 +383,109 @@ pub fn export_csv(ws: &ForecastWorksheet) -> String {
     out
 }
 
+/// Pulls paid installment net amounts (and VAT %) from `doc.payments` into `doc.forecast.actual_cashflow`.
+/// Returns the number of paid installments synced.
+pub fn sync_from_payments(doc: &mut Project) -> usize {
+    let ws = compute_worksheet(doc);
+    let np = ws.periods.len();
+    if np == 0 {
+        return 0;
+    }
+    if doc.payments.vat_pct > 0.0 {
+        doc.forecast.vat_pct = doc.payments.vat_pct;
+    }
+    let sched = crate::payments::schedule(doc, doc.cut_off_date());
+    let mut cf = vec![0.0; np];
+    let mut count = 0usize;
+    for r in &sched.rows {
+        if r.status != crate::payments::Status::Paid {
+            continue;
+        }
+        let dt = r.due.unwrap_or(doc.start);
+        let idx = ws
+            .periods
+            .iter()
+            .position(|per| dt >= per.start && dt <= per.end)
+            .unwrap_or_else(|| if dt < ws.periods[0].start { 0 } else { np - 1 });
+        cf[idx] += r.net.max(0.0);
+        count += 1;
+    }
+    if sched.advance_amount > 0.0 && count > 0 {
+        cf[0] += sched.advance_amount;
+    }
+    doc.forecast.actual_cashflow = cf;
+    count
+}
+
+/// Computes synchronized `(forecast_acc_thb, cashflow_acc_thb)` for each period boundary `ends[0..]`
+/// so Gantt Bottom % Table and Printed Master Schedule PDF reflect Forecast Worksheet Prelim/OP/VAT
+/// and user-entered / Payment-synced Actual Cash Flow.
+pub fn bottom_table_financials(doc: &Project, ends: &[NaiveDate], plan_pct: &[f64], actual_pct: &[f64]) -> (Vec<f64>, Vec<Option<f64>>) {
+    let task_cost: f64 = doc.tasks.iter().filter(|t| !t.is_summary && t.active).map(|t| t.cost.max(0.0)).sum();
+    let base_total = task_cost + doc.forecast.prelim_budget.max(0.0);
+    let op_mul = 1.0 + doc.forecast.op_pct.max(0.0) / 100.0;
+    let vat_mul = 1.0 + doc.forecast.vat_pct.max(0.0) / 100.0;
+    let net_total = base_total * op_mul * vat_mul;
+
+    let forecast_acc: Vec<f64> = (0..ends.len())
+        .map(|k| {
+            let p = plan_pct.get(k).copied().unwrap_or(0.0);
+            if net_total > 0.0 { net_total * p / 100.0 } else { 0.0 }
+        })
+        .collect();
+
+    // Check if user has entered actual_cashflow in Forecast Worksheet
+    let has_manual_cf = doc.forecast.actual_cashflow.iter().any(|&v| v > 0.0);
+    let has_paid_inst = !doc.payments.items.is_empty() && doc.payments.items.iter().any(|it| it.paid);
+
+    let cashflow_acc: Vec<Option<f64>> = if has_manual_cf {
+        let ws = compute_worksheet(doc);
+        (0..ends.len())
+            .map(|k| {
+                if k == 0 {
+                    return Some(0.0);
+                }
+                let boundary = ends[k];
+                let sum: f64 = ws
+                    .periods
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, per)| per.start < boundary)
+                    .map(|(j, _)| doc.forecast.actual_cashflow.get(j).copied().unwrap_or(0.0).max(0.0))
+                    .sum();
+                if actual_pct.get(k).is_some() || sum > 0.0 { Some(sum) } else { None }
+            })
+            .collect()
+    } else if has_paid_inst {
+        let sched = crate::payments::schedule(doc, doc.cut_off_date());
+        (0..ends.len())
+            .map(|k| {
+                if k == 0 {
+                    return Some(0.0);
+                }
+                let boundary = ends[k];
+                let mut sum = sched.advance_amount;
+                for r in &sched.rows {
+                    if r.status == crate::payments::Status::Paid && r.due.unwrap_or(doc.start) < boundary {
+                        sum += r.net.max(0.0);
+                    }
+                }
+                if actual_pct.get(k).is_some() || sum > 0.0 { Some(sum) } else { None }
+            })
+            .collect()
+    } else {
+        (0..ends.len())
+            .map(|k| actual_pct.get(k).copied().map(|av| if task_cost > 0.0 { task_cost * av / 100.0 } else { 0.0 }))
+            .collect()
+    };
+
+    (forecast_acc, cashflow_acc)
+}
+
 /// Interactive Financial Forecast Worksheet UI (Report > Cost > Forecast Worksheet).
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut want_csv = false;
+    let mut want_sync_pay = false;
     // Top toolbar
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(tr("FORECAST WORKSHEET")).size(16.0).strong().color(theme::accent()));
@@ -419,12 +519,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.dirty = true;
         }
         ui.separator();
+        if ui.button(tr("Sync from Payments")).on_hover_text(tr("Pull paid installments & VAT % from Payment Schedule into Actual Cash Flow")).clicked() {
+            want_sync_pay = true;
+        }
         if ui.button(tr("Export CSV")).clicked() {
             want_csv = true;
         }
     });
     ui.add_space(4.0);
 
+    if want_sync_pay {
+        let n = sync_from_payments(&mut app.doc);
+        app.dirty = true;
+        app.status = format!("Synced {n} paid installment(s) from Payment Schedule");
+    }
     let ws = compute_worksheet(&app.doc);
     if want_csv {
         if let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("Forecast-Worksheet.csv").save_file() {
@@ -446,10 +554,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Top summary banner
     let net_total = ws.acc_net_forecast_thb.last().copied().unwrap_or(0.0);
     let cf_total = ws.acc_actual_cf_thb.last().copied().unwrap_or(0.0);
+    let contract_vo = crate::payments::contract_value(&app.doc);
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(format!("Tasks Budget: {}", fmt_money(ws.task_budget_total))).small());
+        ui.label(egui::RichText::new(format!("Tasks BOQ: {}", fmt_money(ws.task_budget_total))).small());
         ui.separator();
         ui.label(egui::RichText::new(format!("Prelim: {}", fmt_money(ws.prelim_budget))).small());
+        if contract_vo > 0.0 {
+            ui.separator();
+            ui.label(egui::RichText::new(format!("Contract + VO: {}", fmt_money(contract_vo))).small().color(Color32::from_rgb(0x25, 0x63, 0xEB)));
+        }
         ui.separator();
         ui.label(egui::RichText::new(format!("Net Forecast: {}", fmt_money(net_total))).small().strong().color(Color32::from_rgb(0x10, 0x98, 0x5C)));
         ui.separator();
@@ -733,5 +846,38 @@ mod tests {
         assert!(csv.contains("PRELIM"));
         assert!(csv.contains("NET FORECAST (THB)"));
         assert!(csv.contains("1412400.00"));
+    }
+
+    #[test]
+    fn sync_from_payments_and_bottom_table_financials_work() {
+        use crate::model::{Payment, PaymentPlan};
+        let mut p = Project::new();
+        p.tasks.clear();
+        let d0 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        p.start = d0;
+        let mut t1 = p.new_task("Phase 1");
+        t1.manual = true;
+        t1.start = d0;
+        t1.finish = NaiveDate::from_ymd_opt(2026, 2, 27).unwrap();
+        t1.cost = 1_000_000.0;
+        t1.percent_complete = 100;
+        let uid1 = t1.uid;
+        p.tasks.push(t1);
+        p.payments = PaymentPlan {
+            contract_value: 1_000_000.0,
+            vat_pct: 7.0,
+            items: vec![Payment { name: "Ngoad 1".into(), percent: 40.0, task_uid: Some(uid1), paid: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let synced = sync_from_payments(&mut p);
+        assert_eq!(synced, 1);
+        assert!((p.forecast.vat_pct - 7.0).abs() < 1e-6);
+        let cf_sum: f64 = p.forecast.actual_cashflow.iter().sum();
+        assert!(cf_sum > 400_000.0, "paid net with 7% VAT should exceed 400k, got {cf_sum}");
+
+        let sc = crate::scurve::compute(&p, NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(), 0, 2);
+        let (fore, cf) = bottom_table_financials(&p, &sc.ends, &sc.plan, &sc.actual);
+        assert!((fore.last().copied().unwrap() - 1_070_000.0).abs() < 1.0);
+        assert!(cf.last().copied().flatten().unwrap_or(0.0) > 400_000.0);
     }
 }

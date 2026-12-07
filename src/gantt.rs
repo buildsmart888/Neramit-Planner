@@ -1274,7 +1274,7 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
 
     // ---------------- Phase 2: S-Curve Overlay, Manpower Histogram Overlay, and Synchronized Bottom % Table
     if app.show_manpower_overlay || app.show_scurve_overlay || pct_table_rect.is_some() {
-        draw_gantt_overlays(app, &bp, &p, &s, body, pct_table_rect);
+        draw_gantt_overlays(app, ui, &bp, &p, &s, body, pct_table_rect, cmds);
     }
 
     // ---------------- interactions
@@ -1935,7 +1935,7 @@ pub fn vertical_text(p: &egui::Painter, r: Rect, text: &str, color: Color32) {
 }
 
 /// Phase 2: S-Curve overlay, weekly Manpower stacked histogram overlay, and synchronized bottom % Table.
-fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s: &Scale, body: Rect, pct_table_rect: Option<Rect>) {
+fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p: &egui::Painter, s: &Scale, body: Rect, pct_table_rect: Option<Rect>, cmds: &mut Vec<Cmd>) {
     if app.doc.tasks.is_empty() {
         return;
     }
@@ -2072,8 +2072,11 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
         tp.rect_filled(tr, 0.0, bg);
         tp.hline(tr.x_range(), tr.top(), Stroke::new(1.5, theme::accent()));
 
-        let total_cost: f64 = app.doc.tasks.iter().filter(|t| !t.is_summary && t.active).map(|t| t.cost.max(0.0)).sum();
         let has_bl = sc.current.is_some();
+        let plan_series: &[f64] = sc.current.as_deref().unwrap_or(&sc.plan);
+        let (fore_thb, cf_thb) = crate::forecast::bottom_table_financials(&app.doc, &sc.ends, plan_series, &sc.actual);
+        let has_money = fore_thb.iter().any(|&v| v > 0.0) || cf_thb.iter().flatten().any(|&v| v > 0.0);
+
         let row_h = tr.height() / 6.0;
         let row_defs: [(&str, Color32, Color32); 6] = [
             (sc.unit.row_title(), theme::header_bg(), fg_text),
@@ -2107,16 +2110,16 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
                 }
                 let p_lbl = sc.unit.col_label(k, sc.ends[k - 1]);
                 let bl_str = if has_bl { format!("{:.1}%", sc.plan.get(k).copied().unwrap_or(0.0)) } else { "-".into() };
-                let plan_v = if has_bl { sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(0.0) } else { sc.plan.get(k).copied().unwrap_or(0.0) };
+                let plan_v = plan_series.get(k).copied().unwrap_or(0.0);
                 let act_v = sc.actual.get(k).copied();
-                let fore_str = if total_cost > 0.0 {
-                    format!("{:.0}", total_cost * plan_v / 100.0)
+                let fore_str = if has_money {
+                    format!("{:.0}", fore_thb.get(k).copied().unwrap_or(0.0))
                 } else {
                     format!("{plan_v:.1}%")
                 };
-                let cf_str = match act_v {
-                    Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
-                    Some(av) => format!("{av:.1}%"),
+                let cf_str = match cf_thb.get(k).copied().flatten() {
+                    Some(v) if has_money => format!("{v:.0}"),
+                    Some(_) => act_v.map(|av| format!("{av:.1}%")).unwrap_or_else(|| "-".into()),
                     None => "-".into(),
                 };
                 let vals = [
@@ -2134,7 +2137,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
             }
         }
 
-        // Sticky left label column so row titles remain visible while scrolling
+        // Sticky left label column — clickable shortcuts to Set Baseline / S-Curve / Forecast Worksheet!
         let lrect = Rect::from_min_max(tr.min, Pos2::new(tr.left() + label_w, tr.bottom()));
         for (ridx, (lbl, rbg, fg)) in row_defs.iter().enumerate() {
             let y0 = tr.top() + ridx as f32 * row_h;
@@ -2142,6 +2145,24 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
             tp.rect_filled(rr, 0.0, *rbg);
             tp.hline(lrect.x_range(), y0 + row_h, Stroke::new(0.5, border));
             tp.text(Pos2::new(lrect.left() + 6.0, y0 + row_h * 0.5), Align2::LEFT_CENTER, *lbl, FontId::proportional(9.5), *fg);
+            if ridx >= 1 {
+                let tip = match ridx {
+                    1 => "Click to Set Baseline (Baseline 0)",
+                    2 | 3 => "Click to open full S-Curve Report",
+                    _ => "Click to edit Prelim / OP% / VAT% / Actual Cash Flow in Forecast Worksheet",
+                };
+                let resp = ui.interact(rr, ui.scope_id().with(("pct_tbl_row", ridx)), Sense::click()).on_hover_text(crate::i18n::tr(tip));
+                if resp.hovered() {
+                    tp.rect_stroke(rr.shrink(0.5), 0.0, Stroke::new(1.0, *fg), egui::StrokeKind::Inside);
+                }
+                if resp.clicked() {
+                    match ridx {
+                        1 => cmds.push(Cmd::SetBaseline),
+                        2 | 3 => cmds.push(Cmd::Report(crate::reports::ReportKind::SCurve)),
+                        _ => cmds.push(Cmd::Report(crate::reports::ReportKind::ForecastWorksheet)),
+                    }
+                }
+            }
         }
         tp.vline(lrect.right(), tr.y_range(), Stroke::new(1.0, border));
     }
