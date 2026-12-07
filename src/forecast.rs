@@ -1,0 +1,612 @@
+//! Financial Forecast Worksheet (Phase 4):
+//! Time-phased % Weight Cost grid per WBS row + S-Curve overlay + editable PRELIM row +
+//! OP % / VAT % adjustments + Net Forecast + Actual Cash Flow (monthly / weekly).
+
+use crate::app::App;
+use crate::i18n::tr;
+use crate::model::Project;
+use crate::theme;
+use crate::util::fmt_money;
+use chrono::{Datelike, Duration, NaiveDate};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
+
+#[derive(Clone, Debug)]
+pub struct ForecastPeriod {
+    pub label: String,
+    pub start: NaiveDate,
+    pub end: NaiveDate, // inclusive
+}
+
+#[derive(Clone, Debug)]
+pub struct ForecastRow {
+    pub wbs: String,
+    pub name: String,
+    pub level: u8,
+    pub summary: bool,
+    pub start: NaiveDate,
+    pub finish: NaiveDate,
+    pub budget: f64,
+    pub weight_pct: f64,
+    /// Per-period % of TOTAL project budget contributed by this row
+    pub period_pct: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct ForecastWorksheet {
+    pub periods: Vec<ForecastPeriod>,
+    pub rows: Vec<ForecastRow>,
+    pub task_budget_total: f64,
+    pub prelim_budget: f64,
+    pub total_budget: f64,
+    pub prelim_weight_pct: f64,
+    pub prelim_period_pct: Vec<f64>,
+    pub prelim_period_thb: Vec<f64>,
+    /// Bottom 8 summary series (length == periods.len())
+    pub forecast_pct: Vec<f64>,
+    pub acc_forecast_pct: Vec<f64>,
+    pub task_plus_prelim_thb: Vec<f64>,
+    pub adjustment_thb: Vec<f64>,
+    pub net_forecast_thb: Vec<f64>,
+    pub acc_net_forecast_thb: Vec<f64>,
+    pub actual_cf_thb: Vec<f64>,
+    pub acc_actual_cf_thb: Vec<f64>,
+}
+
+fn month_start(d: NaiveDate) -> NaiveDate {
+    NaiveDate::from_ymd_opt(d.year(), d.month(), 1).unwrap_or(d)
+}
+
+fn next_month(d: NaiveDate) -> NaiveDate {
+    if d.month() == 12 {
+        NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1)
+    }
+    .unwrap_or(d + Duration::days(31))
+}
+
+fn month_label(d: NaiveDate) -> String {
+    const M: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+    format!("{} {:02}", M[(d.month() as usize).saturating_sub(1).min(11)], d.year() % 100)
+}
+
+fn build_periods(min_d: NaiveDate, max_d: NaiveDate, weekly: bool) -> Vec<ForecastPeriod> {
+    let mut out = Vec::new();
+    if weekly {
+        let mut cur = min_d - Duration::days(min_d.weekday().num_days_from_monday() as i64);
+        let mut idx = 1usize;
+        while cur <= max_d && out.len() < 156 {
+            let end = cur + Duration::days(6);
+            out.push(ForecastPeriod { label: format!("W{idx}"), start: cur, end });
+            cur += Duration::days(7);
+            idx += 1;
+        }
+    } else {
+        let mut cur = month_start(min_d);
+        while cur <= max_d && out.len() < 72 {
+            let nx = next_month(cur);
+            out.push(ForecastPeriod { label: month_label(cur), start: cur, end: nx - Duration::days(1) });
+            cur = nx;
+        }
+    }
+    if out.is_empty() {
+        out.push(ForecastPeriod { label: month_label(min_d), start: min_d, end: max_d.max(min_d) });
+    }
+    out
+}
+
+/// Computes the complete Financial Forecast Worksheet from the project tasks and `doc.forecast`.
+pub fn compute_worksheet(doc: &Project) -> ForecastWorksheet {
+    let leaves: Vec<usize> = (0..doc.tasks.len()).filter(|&i| !doc.tasks[i].is_summary && doc.tasks[i].active).collect();
+    let min_d = leaves.iter().map(|&i| doc.tasks[i].start).min().unwrap_or(doc.start);
+    let max_d = leaves.iter().map(|&i| doc.tasks[i].finish).max().unwrap_or(min_d).max(min_d);
+    let periods = build_periods(min_d, max_d, doc.forecast.period_mode == 1);
+    let np = periods.len();
+
+    let use_cost = leaves.iter().any(|&i| doc.tasks[i].cost > 0.0);
+    let task_val = |i: usize| -> f64 {
+        let t = &doc.tasks[i];
+        if use_cost { t.cost.max(0.0) } else { t.dur_min.max(1) as f64 }
+    };
+    let task_budget_total: f64 = leaves.iter().map(|&i| task_val(i)).sum();
+    let prelim_budget = doc.forecast.prelim_budget.max(0.0);
+    let total_budget = (task_budget_total + prelim_budget).max(0.0);
+
+    // Precompute per-leaf period distribution (in budget units)
+    let mut leaf_dist: Vec<Vec<f64>> = vec![vec![0.0; np]; doc.tasks.len()];
+    for &i in &leaves {
+        let t = &doc.tasks[i];
+        let val = task_val(i);
+        if val <= 0.0 {
+            continue;
+        }
+        // Count working days in each period for this leaf task
+        let mut p_days = vec![0u32; np];
+        let mut total_days = 0u32;
+        for (k, per) in periods.iter().enumerate() {
+            let s = t.start.max(per.start);
+            let f = t.finish.min(per.end);
+            if f < s {
+                continue;
+            }
+            let mut d = s;
+            while d <= f {
+                if doc.calendar.is_working(d) {
+                    p_days[k] += 1;
+                    total_days += 1;
+                }
+                d += Duration::days(1);
+            }
+        }
+        if total_days == 0 {
+            // Milestone or non-working days only: place on period containing start
+            if let Some(k) = periods.iter().position(|per| t.start >= per.start && t.start <= per.end) {
+                leaf_dist[i][k] = val;
+            } else {
+                leaf_dist[i][0] = val;
+            }
+        } else {
+            for k in 0..np {
+                leaf_dist[i][k] = val * (p_days[k] as f64 / total_days as f64);
+            }
+        }
+    }
+
+    let numbers = doc.outline_numbers();
+    let max_lvl = doc.forecast.wbs_level;
+    let mut rows = Vec::new();
+    for i in 0..doc.tasks.len() {
+        let t = &doc.tasks[i];
+        if !t.active {
+            continue;
+        }
+        if max_lvl > 0 && t.outline_level > max_lvl {
+            continue;
+        }
+        let mut per_thb = vec![0.0; np];
+        let mut budget = 0.0;
+        if t.is_summary {
+            let base = t.outline_level;
+            for j in (i + 1)..doc.tasks.len() {
+                if doc.tasks[j].outline_level <= base {
+                    break;
+                }
+                if !doc.tasks[j].is_summary && doc.tasks[j].active {
+                    budget += task_val(j);
+                    for k in 0..np {
+                        per_thb[k] += leaf_dist[j][k];
+                    }
+                }
+            }
+        } else {
+            budget = task_val(i);
+            per_thb = leaf_dist[i].clone();
+        }
+        let weight_pct = if total_budget > 0.0 { budget / total_budget * 100.0 } else { 0.0 };
+        let period_pct: Vec<f64> = per_thb.iter().map(|&v| if total_budget > 0.0 { v / total_budget * 100.0 } else { 0.0 }).collect();
+        rows.push(ForecastRow {
+            wbs: if t.wbs.is_empty() { numbers[i].clone() } else { t.wbs.clone() },
+            name: t.name.clone(),
+            level: t.outline_level,
+            summary: t.is_summary,
+            start: t.start,
+            finish: t.finish,
+            budget,
+            weight_pct,
+            period_pct,
+        });
+    }
+
+    // Prelim distribution across periods
+    let mut p_weights: Vec<f64> = (0..np)
+        .map(|k| doc.forecast.prelim_weights.get(k).copied().unwrap_or(1.0).max(0.0))
+        .collect();
+    let pw_sum: f64 = p_weights.iter().sum();
+    if pw_sum <= 0.0 && np > 0 {
+        p_weights.fill(1.0);
+    }
+    let pw_sum: f64 = p_weights.iter().sum::<f64>().max(1.0);
+    let prelim_period_thb: Vec<f64> = p_weights.iter().map(|&w| prelim_budget * (w / pw_sum)).collect();
+    let prelim_weight_pct = if total_budget > 0.0 { prelim_budget / total_budget * 100.0 } else { 0.0 };
+    let prelim_period_pct: Vec<f64> = prelim_period_thb.iter().map(|&v| if total_budget > 0.0 { v / total_budget * 100.0 } else { 0.0 }).collect();
+
+    // Bottom 8 financial summary series
+    let mut task_plus_prelim_thb = vec![0.0; np];
+    for &i in &leaves {
+        for k in 0..np {
+            task_plus_prelim_thb[k] += leaf_dist[i][k];
+        }
+    }
+    for k in 0..np {
+        task_plus_prelim_thb[k] += prelim_period_thb[k];
+    }
+
+    let forecast_pct: Vec<f64> = task_plus_prelim_thb.iter().map(|&v| if total_budget > 0.0 { v / total_budget * 100.0 } else { 0.0 }).collect();
+    let mut acc_forecast_pct = Vec::with_capacity(np);
+    let mut running_pct = 0.0;
+    for &p in &forecast_pct {
+        running_pct += p;
+        acc_forecast_pct.push(running_pct.min(100.0));
+    }
+
+    let op_rate = doc.forecast.op_pct.max(0.0) / 100.0;
+    let vat_rate = doc.forecast.vat_pct.max(0.0) / 100.0;
+    let mut adjustment_thb = Vec::with_capacity(np);
+    let mut net_forecast_thb = Vec::with_capacity(np);
+    let mut acc_net_forecast_thb = Vec::with_capacity(np);
+    let mut running_net = 0.0;
+    for &base in &task_plus_prelim_thb {
+        let op = base * op_rate;
+        let vat = (base + op) * vat_rate;
+        let adj = op + vat;
+        let net = base + adj;
+        running_net += net;
+        adjustment_thb.push(adj);
+        net_forecast_thb.push(net);
+        acc_net_forecast_thb.push(running_net);
+    }
+
+    let actual_cf_thb: Vec<f64> = (0..np).map(|k| doc.forecast.actual_cashflow.get(k).copied().unwrap_or(0.0).max(0.0)).collect();
+    let mut acc_actual_cf_thb = Vec::with_capacity(np);
+    let mut running_cf = 0.0;
+    for &v in &actual_cf_thb {
+        running_cf += v;
+        acc_actual_cf_thb.push(running_cf);
+    }
+
+    ForecastWorksheet {
+        periods,
+        rows,
+        task_budget_total,
+        prelim_budget,
+        total_budget,
+        prelim_weight_pct,
+        prelim_period_pct,
+        prelim_period_thb,
+        forecast_pct,
+        acc_forecast_pct,
+        task_plus_prelim_thb,
+        adjustment_thb,
+        net_forecast_thb,
+        acc_net_forecast_thb,
+        actual_cf_thb,
+        acc_actual_cf_thb,
+    }
+}
+
+/// Interactive Financial Forecast Worksheet UI (Report > Cost > Forecast Worksheet).
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    // Top toolbar
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(tr("FORECAST WORKSHEET")).size(16.0).strong().color(theme::accent()));
+        ui.separator();
+        let wbs_lbl = match app.doc.forecast.wbs_level {
+            1 => "WBS L1",
+            2 => "WBS L2",
+            _ => "WBS All",
+        };
+        egui::ComboBox::from_id_salt("fw_wbs").width(82.0).selected_text(wbs_lbl).show_ui(ui, |ui| {
+            ui.selectable_value(&mut app.doc.forecast.wbs_level, 0, "WBS All");
+            ui.selectable_value(&mut app.doc.forecast.wbs_level, 1, "WBS L1");
+            ui.selectable_value(&mut app.doc.forecast.wbs_level, 2, "WBS L2");
+        });
+        if ui.selectable_label(app.doc.forecast.show_scurve, "S-Curve").clicked() {
+            app.doc.forecast.show_scurve = !app.doc.forecast.show_scurve;
+        }
+        ui.separator();
+        if ui.selectable_label(app.doc.forecast.period_mode == 1, tr("Week")).clicked() {
+            app.doc.forecast.period_mode = 1;
+        }
+        if ui.selectable_label(app.doc.forecast.period_mode == 0, tr("Month")).clicked() {
+            app.doc.forecast.period_mode = 0;
+        }
+        ui.separator();
+        ui.label("OP %:");
+        if ui.add(egui::DragValue::new(&mut app.doc.forecast.op_pct).range(0.0..=50.0).speed(0.5).fixed_decimals(2)).changed() {
+            app.dirty = true;
+        }
+        ui.label("VAT %:");
+        if ui.add(egui::DragValue::new(&mut app.doc.forecast.vat_pct).range(0.0..=20.0).speed(0.5).fixed_decimals(2)).changed() {
+            app.dirty = true;
+        }
+    });
+    ui.add_space(4.0);
+
+    let ws = compute_worksheet(&app.doc);
+    let np = ws.periods.len();
+    // Ensure editable vectors match period count
+    if app.doc.forecast.prelim_weights.len() < np {
+        app.doc.forecast.prelim_weights.resize(np, 1.0);
+    }
+    if app.doc.forecast.actual_cashflow.len() < np {
+        app.doc.forecast.actual_cashflow.resize(np, 0.0);
+    }
+
+    // Top summary banner
+    let net_total = ws.acc_net_forecast_thb.last().copied().unwrap_or(0.0);
+    let cf_total = ws.acc_actual_cf_thb.last().copied().unwrap_or(0.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(format!("Tasks Budget: {}", fmt_money(ws.task_budget_total))).small());
+        ui.separator();
+        ui.label(egui::RichText::new(format!("Prelim: {}", fmt_money(ws.prelim_budget))).small());
+        ui.separator();
+        ui.label(egui::RichText::new(format!("Net Forecast: {}", fmt_money(net_total))).small().strong().color(Color32::from_rgb(0x10, 0x98, 0x5C)));
+        ui.separator();
+        ui.label(egui::RichText::new(format!("Actual Cash Flow: {}", fmt_money(cf_total))).small().strong().color(Color32::from_rgb(0x0F, 0x76, 0x6E)));
+    });
+    ui.add_space(4.0);
+
+    let per_col_w = 68.0;
+    let left_w = 50.0 + 190.0 + 78.0 + 78.0 + 96.0 + 66.0; // WBS, Name, Start, Finish, Budget, % Weight
+    let mut grid_top_y: Option<f32> = None;
+    let mut grid_bot_y: Option<f32> = None;
+    let mut period_x0: Option<f32> = None;
+
+    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        let row_h = 22.0;
+        let bg_head = theme::header_bg();
+        let border = if theme::is_dark() { Color32::from_rgb(0x3A, 0x42, 0x4E) } else { Color32::from_rgb(0xDC, 0xE1, 0xE8) };
+
+        // Header row
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (lbl, w) in [("WBS", 50.0), ("TASK NAME", 190.0), ("START", 78.0), ("FINISH", 78.0), ("BUDGET", 96.0), ("% WEIGHT", 66.0)] {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, row_h + 4.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, bg_head);
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, lbl, FontId::proportional(10.0), theme::text_dim());
+            }
+            for per in &ws.periods {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h + 4.0), egui::Sense::hover());
+                if period_x0.is_none() {
+                    period_x0 = Some(r.left());
+                }
+                ui.painter().rect_filled(r, 0.0, bg_head);
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, &per.label, FontId::proportional(10.0), theme::text_dim());
+            }
+        });
+
+        // WBS Task rows
+        for row in &ws.rows {
+            let resp = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let indent = "  ".repeat(row.level.saturating_sub(1) as usize);
+                let name_lbl = format!("{indent}{}", row.name);
+                let cells: [(String, f32, Align2); 6] = [
+                    (row.wbs.clone(), 50.0, Align2::CENTER_CENTER),
+                    (name_lbl, 190.0, Align2::LEFT_CENTER),
+                    (app.fmt_date(row.start), 78.0, Align2::CENTER_CENTER),
+                    (app.fmt_date(row.finish), 78.0, Align2::CENTER_CENTER),
+                    (fmt_money(row.budget), 96.0, Align2::RIGHT_CENTER),
+                    (format!("{:.2}%", row.weight_pct), 66.0, Align2::RIGHT_CENTER),
+                ];
+                let fg = if theme::is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF4) } else { theme::TEXT };
+                for (txt, w, al) in &cells {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(*w, row_h), egui::Sense::hover());
+                    ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                    let pos = match *al {
+                        Align2::LEFT_CENTER => Pos2::new(r.left() + 4.0, r.center().y),
+                        Align2::RIGHT_CENTER => Pos2::new(r.right() - 4.0, r.center().y),
+                        _ => r.center(),
+                    };
+                    ui.painter().with_clip_rect(r).text(pos, *al, txt, FontId::proportional(if row.summary { 10.5 } else { 10.0 }), fg);
+                }
+                for &pct in &row.period_pct {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
+                    if pct > 0.001 {
+                        let tint = if theme::is_dark() { Color32::from_rgba_unmultiplied(59, 130, 246, 35) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) };
+                        ui.painter().rect_filled(r.shrink(1.0), 2.0, tint);
+                    }
+                    ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                    if pct > 0.001 {
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{pct:.2}%"), FontId::proportional(9.5), fg);
+                    }
+                }
+            });
+            if grid_top_y.is_none() {
+                grid_top_y = Some(resp.response.rect.top());
+            }
+            grid_bot_y = Some(resp.response.rect.bottom());
+        }
+
+        // Overlay blue cumulative S-Curve directly over the WBS period grid (matching IMG_7415!)
+        if app.doc.forecast.show_scurve && np >= 2 {
+            if let (Some(px0), Some(gy0), Some(gy1)) = (period_x0, grid_top_y, grid_bot_y) {
+                if gy1 - gy0 >= 24.0 {
+                    let p = ui.painter();
+                    let pad = 8.0;
+                    let usable_h = (gy1 - gy0 - pad * 2.0).max(16.0);
+                    let y_of = |pct: f64| gy1 - pad - (pct.clamp(0.0, 100.0) as f32 / 100.0) * usable_h;
+                    let col = Color32::from_rgb(0x25, 0x63, 0xEB);
+                    let pts: Vec<Pos2> = ws
+                        .acc_forecast_pct
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &v)| Pos2::new(px0 + (k as f32 + 0.5) * per_col_w, y_of(v)))
+                        .collect();
+                    p.add(Shape::line(pts.clone(), Stroke::new(2.2, col)));
+                    for (k, (&pt, &v)) in pts.iter().zip(ws.acc_forecast_pct.iter()).enumerate() {
+                        p.circle_filled(pt, 3.0, Color32::WHITE);
+                        p.circle_stroke(pt, 3.0, Stroke::new(1.5, col));
+                        if k == 0 || k + 1 == pts.len() || k % 2 == 0 {
+                            let pill = Rect::from_center_size(Pos2::new(pt.x, pt.y - 11.0), Vec2::new(40.0, 13.0));
+                            p.rect_filled(pill, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 225));
+                            p.rect_stroke(pill, 3.0, Stroke::new(0.7, col), egui::StrokeKind::Inside);
+                            p.text(pill.center(), Align2::CENTER_CENTER, format!("{v:.1}%"), FontId::proportional(8.5), col);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Editable PRELIM row
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let pre_bg = if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) };
+            let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 162.0, row_h + 2.0), egui::Sense::hover());
+            ui.painter().rect_filled(r, 0.0, pre_bg);
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.6, Color32::from_rgb(0x10, 0x98, 0x5C)), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "PRELIM (Site Overhead / Editable Weights)", FontId::proportional(10.0), Color32::from_rgb(0x10, 0x98, 0x5C));
+            ui.allocate_ui_with_layout(Vec2::new(96.0, row_h + 2.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::DragValue::new(&mut app.doc.forecast.prelim_budget).range(0.0..=1e12).speed(1000.0).fixed_decimals(0)).changed() {
+                    app.dirty = true;
+                }
+            });
+            let (rw, _) = ui.allocate_exact_size(Vec2::new(66.0, row_h + 2.0), egui::Sense::hover());
+            ui.painter().rect_filled(rw, 0.0, pre_bg);
+            ui.painter().text(Pos2::new(rw.right() - 4.0, rw.center().y), Align2::RIGHT_CENTER, format!("{:.2}%", ws.prelim_weight_pct), FontId::proportional(10.0), Color32::from_rgb(0x10, 0x98, 0x5C));
+            for k in 0..np {
+                ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                    if ui.add(egui::DragValue::new(&mut app.doc.forecast.prelim_weights[k]).range(0.0..=100.0).speed(0.25).fixed_decimals(2)).changed() {
+                        app.dirty = true;
+                    }
+                });
+            }
+        });
+
+        // Bottom 8 Financial Summary rows
+        let summary_rows: [(&str, String, Vec<String>, Color32, Color32); 6] = [
+            (
+                "FORECAST PROGRESS (%)",
+                "100.00%".into(),
+                ws.forecast_pct.iter().map(|v| format!("{v:.2}%")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) },
+                Color32::from_rgb(0x25, 0x63, 0xEB),
+            ),
+            (
+                "ACC. FORECAST PROGRESS (%)",
+                "100.00%".into(),
+                ws.acc_forecast_pct.iter().map(|v| format!("{v:.2}%")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x1B, 0x26, 0x38) } else { Color32::from_rgb(0xE0, 0xF2, 0xFE) },
+                Color32::from_rgb(0x1D, 0x4E, 0xD8),
+            ),
+            (
+                "TASK + PRELIM FORECAST (THB)",
+                fmt_money(ws.total_budget),
+                ws.task_plus_prelim_thb.iter().map(|v| format!("{v:.0}")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x33, 0x29, 0x1B) } else { Color32::from_rgb(0xFF, 0xFB, 0xEB) },
+                Color32::from_rgb(0xB4, 0x53, 0x09),
+            ),
+            (
+                "ADJUSTMENT (OP + VAT)",
+                fmt_money(ws.adjustment_thb.iter().sum()),
+                ws.adjustment_thb.iter().map(|v| format!("{v:.0}")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x2D, 0x21, 0x36) } else { Color32::from_rgb(0xF5, 0xF3, 0xFF) },
+                Color32::from_rgb(0x7C, 0x3A, 0xED),
+            ),
+            (
+                "NET FORECAST (THB)",
+                fmt_money(net_total),
+                ws.net_forecast_thb.iter().map(|v| format!("{v:.0}")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) },
+                Color32::from_rgb(0x04, 0x78, 0x57),
+            ),
+            (
+                "ACC. NET FORECAST (THB)",
+                fmt_money(net_total),
+                ws.acc_net_forecast_thb.iter().map(|v| format!("{v:.0}")).collect(),
+                if theme::is_dark() { Color32::from_rgb(0x16, 0x2E, 0x25) } else { Color32::from_rgb(0xD1, 0xFA, 0xE5) },
+                Color32::from_rgb(0x06, 0x5F, 0x46),
+            ),
+        ];
+
+        for (title, tot, vals, rbg, fg) in &summary_rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, *rbg);
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *title, FontId::proportional(9.5), *fg);
+                let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h), egui::Sense::hover());
+                ui.painter().rect_filled(rt, 0.0, *rbg);
+                ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, tot, FontId::proportional(9.5), *fg);
+                for v in vals {
+                    let (rc, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
+                    ui.painter().rect_filled(rc, 0.0, *rbg);
+                    ui.painter().rect_stroke(rc, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                    ui.painter().text(rc.center(), Align2::CENTER_CENTER, v, FontId::proportional(9.5), *fg);
+                }
+            });
+        }
+
+        // Editable CASH FLOW: ACTUAL (THB) row + ACC row
+        let cf_bg = if theme::is_dark() { Color32::from_rgb(0x16, 0x2C, 0x2E) } else { Color32::from_rgb(0xF0, 0xFD, 0xFA) };
+        let cf_fg = Color32::from_rgb(0x0F, 0x76, 0x6E);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h + 2.0), egui::Sense::hover());
+            ui.painter().rect_filled(r, 0.0, cf_bg);
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (THB - Editable)", FontId::proportional(9.5), cf_fg);
+            let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h + 2.0), egui::Sense::hover());
+            ui.painter().rect_filled(rt, 0.0, cf_bg);
+            ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, fmt_money(cf_total), FontId::proportional(9.5), cf_fg);
+            for k in 0..np {
+                ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                    if ui.add(egui::DragValue::new(&mut app.doc.forecast.actual_cashflow[k]).range(0.0..=1e12).speed(1000.0).fixed_decimals(0)).changed() {
+                        app.dirty = true;
+                    }
+                });
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h), egui::Sense::hover());
+            ui.painter().rect_filled(r, 0.0, cf_bg);
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (ACC.)", FontId::proportional(9.5), cf_fg);
+            let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h), egui::Sense::hover());
+            ui.painter().rect_filled(rt, 0.0, cf_bg);
+            ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, fmt_money(cf_total), FontId::proportional(9.5), cf_fg);
+            for &v in &ws.acc_actual_cf_thb {
+                let (rc, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
+                ui.painter().rect_filled(rc, 0.0, cf_bg);
+                ui.painter().rect_stroke(rc, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+                ui.painter().text(rc.center(), Align2::CENTER_CENTER, if v > 0.0 { format!("{v:.0}") } else { "-".into() }, FontId::proportional(9.5), cf_fg);
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forecast_worksheet_totals_and_adjustments_are_accurate() {
+        let mut p = Project::new();
+        p.tasks.clear();
+        let d0 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        p.start = d0;
+        let mut t1 = p.new_task("Structure");
+        t1.manual = true;
+        t1.start = d0;
+        t1.finish = NaiveDate::from_ymd_opt(2026, 2, 27).unwrap();
+        t1.cost = 800_000.0;
+        let mut t2 = p.new_task("Architecture");
+        t2.manual = true;
+        t2.start = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+        t2.finish = NaiveDate::from_ymd_opt(2026, 3, 31).unwrap();
+        t2.cost = 200_000.0;
+        p.tasks.push(t1);
+        p.tasks.push(t2);
+        p.forecast.prelim_budget = 200_000.0;
+        p.forecast.prelim_weights = vec![1.0, 2.0, 1.0];
+        p.forecast.op_pct = 10.0;
+        p.forecast.vat_pct = 7.0;
+        p.forecast.actual_cashflow = vec![100_000.0, 250_000.0, 0.0];
+
+        let ws = compute_worksheet(&p);
+        assert_eq!(ws.periods.len(), 3);
+        assert!((ws.total_budget - 1_200_000.0).abs() < 1e-6);
+        assert!((ws.acc_forecast_pct.last().copied().unwrap() - 100.0).abs() < 1e-3);
+        // 1,200,000 * 1.10 (OP) * 1.07 (VAT) = 1,412,400
+        assert!((ws.acc_net_forecast_thb.last().copied().unwrap() - 1_412_400.0).abs() < 1.0);
+        assert!((ws.acc_actual_cf_thb.last().copied().unwrap() - 350_000.0).abs() < 1e-6);
+    }
+}

@@ -1371,6 +1371,32 @@ pub struct Project {
     /// Daily Site & Weather Logs (บันทึกประจำวันหน้างาน).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub site_logs: Vec<SiteLogEntry>,
+    /// Financial Forecast Worksheet settings & Prelim / Cash Flow inputs (Phase 4).
+    #[serde(default)]
+    pub forecast: ForecastPlan,
+}
+
+/// Persisted inputs for the Financial Forecast Worksheet (Prelim weights, OP%, VAT%, Actual Cash Flow).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ForecastPlan {
+    #[serde(default)]
+    pub prelim_budget: f64,
+    #[serde(default)]
+    pub prelim_weights: Vec<f64>,
+    #[serde(default)]
+    pub op_pct: f64,
+    #[serde(default)]
+    pub vat_pct: f64,
+    #[serde(default)]
+    pub actual_cashflow: Vec<f64>,
+    /// 0 = Monthly, 1 = Weekly
+    #[serde(default)]
+    pub period_mode: u8,
+    /// 0 = All levels, 1 = WBS L1, 2 = WBS L2
+    #[serde(default)]
+    pub wbs_level: u8,
+    #[serde(default = "default_true")]
+    pub show_scurve: bool,
 }
 
 /// Weather condition recorded in the Daily Site Log.
@@ -1883,6 +1909,7 @@ impl Project {
             risks: Vec::new(),
             variations: Vec::new(),
             site_logs: Vec::new(),
+            forecast: ForecastPlan { show_scurve: true, ..Default::default() },
         }
     }
 

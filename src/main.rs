@@ -7,6 +7,7 @@ mod app;
 mod dialogs;
 mod fileio;
 mod fmt_dialogs;
+mod forecast;
 mod format;
 mod gantt;
 mod i18n;

@@ -50,6 +50,8 @@ pub enum ReportKind {
     GroupCostSummary,
     /// Line of Balance (LOB) / Location-Based phase progression view (In Progress)
     LineOfBalance,
+    /// Financial Forecast Worksheet (Time-phased %, Prelim, OP/VAT, Net Forecast, Actual Cash Flow)
+    ForecastWorksheet,
 }
 
 impl ReportKind {
@@ -83,6 +85,7 @@ impl ReportKind {
             ReportKind::WeeklyProgress => "Weekly Progress Report",
             ReportKind::GroupCostSummary => "Cost by Resource Group",
             ReportKind::LineOfBalance => "Line of Balance (LOB)",
+            ReportKind::ForecastWorksheet => "Forecast Worksheet",
         }
     }
 
@@ -91,7 +94,7 @@ impl ReportKind {
         match key {
             "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::RiskRegister, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
             "rep_res" => &[ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
-            "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::GroupCostSummary, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
+            "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::ForecastWorksheet, ReportKind::GroupCostSummary, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
             "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::LineOfBalance, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks, ReportKind::WeeklyProgress],
             _ => &[],
         }
@@ -189,6 +192,10 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
                 None
             }
             ReportKind::LineOfBalance => line_of_balance(app, ui),
+            ReportKind::ForecastWorksheet => {
+                crate::forecast::show(app, ui);
+                None
+            }
         };
         ui.add_space(30.0);
     });
