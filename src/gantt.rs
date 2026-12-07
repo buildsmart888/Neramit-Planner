@@ -1940,7 +1940,7 @@ fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s:
         return;
     }
     let cut_off = app.doc.cut_off_date();
-    let sc = crate::scurve::compute(&app.doc, cut_off, 0, 0);
+    let sc = crate::scurve::compute(&app.doc, cut_off, 0, app.overlay_period);
 
     let fg_text = if theme::is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF4) } else { theme::TEXT };
     // 1. Manpower Stacked Histogram Overlay (translucent bars anchored to bottom of Gantt body)

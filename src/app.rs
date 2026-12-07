@@ -863,6 +863,9 @@ pub struct App {
     pub show_percent_table: bool,
     pub show_manpower_overlay: bool,
     pub status_bar_colors: bool,
+    pub show_status_legend: bool,
+    /// S-Curve & Bottom % Table period scale: 0 = Auto, 1 = Weekly, 2 = Monthly
+    pub overlay_period: u8,
     /// WBS Level filter (0 = All levels, 1..=4 = show up to level N)
     pub wbs_max_level: u8,
     /// Inline date edit buffers for Plan Cut-Off and Target Date in the Gantt bar
@@ -1043,6 +1046,8 @@ impl App {
             show_percent_table: false,
             show_manpower_overlay: false,
             status_bar_colors: false,
+            show_status_legend: false,
+            overlay_period: 0,
             wbs_max_level: 0,
             cut_off_buf: String::new(),
             target_buf: String::new(),
@@ -1475,6 +1480,28 @@ impl App {
         self.grid_width = 840.0;
         self.sel_col = 1;
         self.status_bar_colors = true;
+    }
+
+    /// 1-click switch into full Construction Master Schedule mode (Gantt + Master Cols + S-Curve + % Table + Status Colors + Legend).
+    /// Returns true if Master Schedule mode is now enabled.
+    pub fn enter_master_schedule(&mut self) -> bool {
+        self.view = View::Gantt;
+        let already = self.show_scurve_overlay && self.show_percent_table && self.status_bar_colors && self.show_status_legend;
+        if already {
+            self.show_scurve_overlay = false;
+            self.show_percent_table = false;
+            self.show_manpower_overlay = false;
+            self.status_bar_colors = false;
+            self.show_status_legend = false;
+            false
+        } else {
+            self.apply_construction_columns();
+            self.show_scurve_overlay = true;
+            self.show_percent_table = true;
+            self.status_bar_colors = true;
+            self.show_status_legend = true;
+            true
+        }
     }
 
     /// Rows after the filter + quick filter bar, in sort order (before grouping).

@@ -162,6 +162,15 @@ pub enum Cmd {
     ToggleSummary,
     /// Format > Project Summary Task
     ToggleProjectSummary,
+    /// Master Construction Schedule view & overlays
+    MasterScheduleMode,
+    ToggleSCurveOverlay,
+    TogglePercentTable,
+    ToggleManpowerOverlay,
+    ToggleStatusBarColors,
+    ToggleStatusLegend,
+    ApplyMasterCols,
+    SetOverlayPeriod(u8),
     ShowOutline(Option<u8>),
     InsertColumn(TCol),
     About,
@@ -566,6 +575,18 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
             app.sel_row = 0;
             app.sel_anchor = 0;
         }
+        Cmd::MasterScheduleMode => {
+            if app.enter_master_schedule() {
+                run(app, ctx, Cmd::EntireProject);
+            }
+        }
+        Cmd::ToggleSCurveOverlay => app.show_scurve_overlay = !app.show_scurve_overlay,
+        Cmd::TogglePercentTable => app.show_percent_table = !app.show_percent_table,
+        Cmd::ToggleManpowerOverlay => app.show_manpower_overlay = !app.show_manpower_overlay,
+        Cmd::ToggleStatusBarColors => app.status_bar_colors = !app.status_bar_colors,
+        Cmd::ToggleStatusLegend => app.show_status_legend = !app.show_status_legend,
+        Cmd::ApplyMasterCols => app.apply_construction_columns(),
+        Cmd::SetOverlayPeriod(p) => app.overlay_period = p,
         Cmd::ShowOutline(l) => app.set_all_collapsed(l),
         Cmd::InsertColumn(c) => {
             if !app.task_cols.iter().any(|x| x.0 == c) {
@@ -1227,7 +1248,9 @@ fn tab_spec(app: &App) -> Vec<(&'static str, Vec<It>)> {
             (
                 "Task Views",
                 vec![
-                    It::L { label: "Gantt\nChart", cmd: Some(Cmd::View(View::Gantt)), menu: None, on: app.view == View::Gantt, enabled: true },
+                    It::L { label: "Gantt\nChart", cmd: Some(Cmd::View(View::Gantt)), menu: None, on: app.view == View::Gantt && !(app.show_scurve_overlay && app.show_percent_table), enabled: true },
+                    It::L { label: "Master\nSchedule", cmd: Some(Cmd::MasterScheduleMode), menu: None, on: app.view == View::Gantt && app.show_scurve_overlay && app.show_percent_table, enabled: true },
+                    It::L { label: "Forecast\nWorksheet", cmd: Some(Cmd::Report(crate::reports::ReportKind::ForecastWorksheet)), menu: None, on: app.view == View::Report && app.report == crate::reports::ReportKind::ForecastWorksheet, enabled: true },
                     It::L { label: "Task\nUsage", cmd: Some(Cmd::View(View::TaskUsage)), menu: None, on: app.view == View::TaskUsage, enabled: true },
                     It::L { label: "Task\nBoard", cmd: Some(Cmd::View(View::TaskBoard)), menu: None, on: app.view == View::TaskBoard, enabled: true },
                     It::Col(vec![
@@ -1268,10 +1291,18 @@ fn tab_spec(app: &App) -> Vec<(&'static str, Vec<It>)> {
             ),
             (
                 "Split View",
-                vec![It::Col(vec![
-                    It::C { label: "Timeline", cmd: Some(Cmd::ToggleTimeline), on: app.show_timeline, enabled: true },
-                    It::C { label: "Details", cmd: Some(Cmd::ToggleDetails), on: app.show_details, enabled: true },
-                ])],
+                vec![
+                    It::Col(vec![
+                        It::C { label: "Timeline", cmd: Some(Cmd::ToggleTimeline), on: app.show_timeline, enabled: true },
+                        It::C { label: "Details", cmd: Some(Cmd::ToggleDetails), on: app.show_details, enabled: true },
+                        It::C { label: "Legend Bar", cmd: Some(Cmd::ToggleStatusLegend), on: app.show_status_legend, enabled: gantt },
+                    ]),
+                    It::Col(vec![
+                        It::C { label: "S-Curve", cmd: Some(Cmd::ToggleSCurveOverlay), on: app.show_scurve_overlay, enabled: gantt },
+                        It::C { label: "% Table", cmd: Some(Cmd::TogglePercentTable), on: app.show_percent_table, enabled: gantt },
+                        It::C { label: "Manpower", cmd: Some(Cmd::ToggleManpowerOverlay), on: app.show_manpower_overlay, enabled: gantt },
+                    ]),
+                ],
             ),
             ("Window", vec![l("New\nWindow", Some(Cmd::NewWindow), true), It::Col(vec![sm("Switch Windows", "windows", true), s("Arrange All", Some(Cmd::ArrangeAll), true), s("Hide", Some(Cmd::HideWindow), true)])]),
             ("Share", vec![l("Copy\nPicture", Some(Cmd::Picture(false)), true), l("Save\nPicture", Some(Cmd::Picture(true)), true)]),
@@ -1283,6 +1314,23 @@ fn tab_spec(app: &App) -> Vec<(&'static str, Vec<It>)> {
         ],
         RibbonTab::Format => vec![
             ("Format", vec![l("Text\nStyles...", Some(Cmd::TextStyles), true), lm("Gridlines", "gridlines", gantt), l("Layout", Some(Cmd::Layout), gantt)]),
+            (
+                "Master Schedule",
+                vec![
+                    It::L { label: "Master\nSchedule", cmd: Some(Cmd::MasterScheduleMode), menu: None, on: app.show_scurve_overlay && app.show_percent_table, enabled: gantt },
+                    It::Col(vec![
+                        It::C { label: "S-Curve Overlay", cmd: Some(Cmd::ToggleSCurveOverlay), on: app.show_scurve_overlay, enabled: gantt },
+                        It::C { label: "Bottom % Table", cmd: Some(Cmd::TogglePercentTable), on: app.show_percent_table, enabled: gantt },
+                        It::C { label: "Manpower Bars", cmd: Some(Cmd::ToggleManpowerOverlay), on: app.show_manpower_overlay, enabled: gantt },
+                    ]),
+                    It::Col(vec![
+                        It::C { label: "Status Colors", cmd: Some(Cmd::ToggleStatusBarColors), on: app.status_bar_colors, enabled: gantt },
+                        It::C { label: "Legend Bar", cmd: Some(Cmd::ToggleStatusLegend), on: app.show_status_legend, enabled: gantt },
+                        It::S { label: "Master Cols", cmd: Some(Cmd::ApplyMasterCols), menu: None, on: false, enabled: gantt },
+                    ]),
+                    lm("S-Curve\nScale", "scurve_period", gantt),
+                ],
+            ),
             (
                 "Columns",
                 vec![
@@ -1617,6 +1665,9 @@ fn fill_menu_items(key: &str, ui: &mut Ui, cmds: &mut Vec<Cmd>, app: &mut App, p
             ui.label(egui::RichText::new(tr("Built-In")).strong());
             if key != "resviews" {
                 b(ui, "Gantt Chart", Cmd::View(View::Gantt));
+                b(ui, "Master Schedule (S-Curve + % Table)", Cmd::MasterScheduleMode);
+                b(ui, "Forecast Worksheet (Cash Flow)", Cmd::Report(crate::reports::ReportKind::ForecastWorksheet));
+                ui.separator();
                 b(ui, "Task Sheet", Cmd::View(View::TaskSheet));
                 b(ui, "Tracking Gantt", Cmd::View(View::TrackingGantt));
                 b(ui, "Task Usage", Cmd::View(View::TaskUsage));
@@ -1627,6 +1678,14 @@ fn fill_menu_items(key: &str, ui: &mut Ui, cmds: &mut Vec<Cmd>, app: &mut App, p
             }
             b(ui, "Resource Sheet", Cmd::View(View::ResourceSheet));
             b(ui, "Resource Usage", Cmd::View(View::ResourceUsage));
+        }
+        "scurve_period" => {
+            ui.label(egui::RichText::new(tr("S-Curve & % Table Scale")).strong());
+            for (k, lbl) in [(0u8, "Auto (by duration)"), (1, "Weekly (W1, W2, ...)"), (2, "Monthly (M1, M2, ...)")] {
+                if ui.radio(app.overlay_period == k, tr(lbl)).clicked() {
+                    app.overlay_period = k;
+                }
+            }
         }
         "markontrack" => {
             b(ui, "Update to Plan", Cmd::MarkOnTrack);

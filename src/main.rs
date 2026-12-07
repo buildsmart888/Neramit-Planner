@@ -392,6 +392,11 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                     quick_filter_bar(this, ui);
                 });
             }
+            if this.show_status_legend && matches!(this.view, View::Gantt | View::TrackingGantt) {
+                egui::Panel::bottom("status_legend").exact_size(26.0).frame(egui::Frame::NONE).show(root, |ui| {
+                    status_legend_bar(this, ui);
+                });
+            }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
                 windows_view(this, ui, &mut cmds);
             });
@@ -536,6 +541,45 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
         if this.target_buf != want {
             this.target_buf = want;
         }
+    }
+}
+
+/// Bottom Status Color Legend & KPI summary bar for Master Schedule mode (matching IMG_7411).
+fn status_legend_bar(this: &mut App, ui: &mut egui::Ui) {
+    let r = ui.max_rect();
+    ui.painter().rect_filled(r, 0.0, theme::surface());
+    let bcol = if theme::is_dark() { Color32::from_rgb(0x38, 0x40, 0x4A) } else { theme::RIBBON_BORDER };
+    ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, bcol));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(10.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let ui = &mut child;
+    let items: [(&str, Color32); 6] = [
+        ("FINISHED", Color32::from_rgb(16, 152, 92)),
+        ("AHEAD", Color32::from_rgb(14, 165, 132)),
+        ("ON PLAN", Color32::from_rgb(59, 130, 246)),
+        ("DELAY", Color32::from_rgb(245, 158, 11)),
+        ("CRITICAL", Color32::from_rgb(220, 38, 38)),
+        ("NOT START", Color32::from_rgb(100, 149, 237)),
+    ];
+    for (lbl, col) in items {
+        let (dot, _) = ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover());
+        ui.painter().circle_filled(dot.center(), 4.0, col);
+        ui.label(egui::RichText::new(lbl).small().color(theme::text_dim()));
+        ui.add_space(6.0);
+    }
+    ui.separator();
+    let total_val: f64 = this.doc.tasks.iter().filter(|t| !t.is_summary && t.active).map(|t| t.cost.max(0.0)).sum();
+    let crit_cnt: usize = this.doc.tasks.iter().filter(|t| !t.is_summary && t.active && t.critical).count();
+    ui.label(egui::RichText::new(format!("VALUE: {}", crate::util::fmt_money(total_val))).small().strong());
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new(format!("CRITICAL: {crit_cnt}")).small().strong().color(Color32::from_rgb(0xDC, 0x26, 0x26)));
+    ui.add_space(8.0);
+    let scale_lbl = match this.overlay_period {
+        1 => "Scale: Weekly",
+        2 => "Scale: Monthly",
+        _ => "Scale: Auto",
+    };
+    if ui.small_button(scale_lbl).on_hover_text(tr("Click to cycle S-Curve & % Table scale: Auto / Weekly / Monthly")).clicked() {
+        this.overlay_period = (this.overlay_period + 1) % 3;
     }
 }
 

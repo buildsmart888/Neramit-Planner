@@ -253,7 +253,7 @@ impl ExportData {
             .max(start);
         let today = chrono::Local::now().date_naive();
         let status_date = doc.status_date.unwrap_or(today);
-        let scurve = doc.tasks.iter().any(|t| !t.is_summary && t.active).then(|| crate::scurve::compute(doc, status_date, 0, 0));
+        let scurve = doc.tasks.iter().any(|t| !t.is_summary && t.active).then(|| crate::scurve::compute(doc, status_date, 0, app.overlay_period));
         let payments = (!doc.payments.items.is_empty()).then(|| ExportPayments {
             advance_pct: doc.payments.advance_pct,
             retention_pct: doc.payments.retention_pct,
