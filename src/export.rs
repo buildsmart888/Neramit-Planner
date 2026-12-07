@@ -19,6 +19,16 @@ use std::path::Path;
 
 // ====================================================================== data
 
+/// A column included in Print / Print Preview / PDF output, mirrored from the user's active Gantt table.
+#[derive(Clone, Debug)]
+pub struct PrintCol {
+    pub title: String,
+    pub width: f32,
+    pub align: u8,
+    pub is_id: bool,
+    pub is_name: bool,
+}
+
 pub struct ExportRow {
     pub id: usize,
     pub level: u8,
@@ -51,6 +61,8 @@ pub struct ExportRow {
     pub deadline: Option<NaiveDate>,
     pub priority: u16,
     pub total_slack: String,
+    /// Formatted cell texts matching `ExportData::print_cols` in order.
+    pub cells: Vec<String>,
     /// (row index of the predecessor in `rows`, link type)
     pub links: Vec<(usize, LinkType)>,
 }
@@ -99,10 +111,51 @@ pub struct ExportData {
     pub subtitle: String,
     /// signature boxes (Prepared by / Checked by / Approved by) at the end of the last page
     pub signoff: bool,
+    /// Active table columns mirrored from the user's current Gantt view (`task_cols` + `grid_width`).
+    pub print_cols: Vec<PrintCol>,
 }
 
 impl ExportData {
     pub fn build(doc: &Project, rows: &[usize], app: &App) -> ExportData {
+        // Mirror the user's currently visible columns, order, and adjusted widths inside `app.grid_width`.
+        let mut selected_tcols: Vec<TCol> = Vec::new();
+        let mut print_cols: Vec<PrintCol> = vec![PrintCol {
+            title: tr("ID").to_string(),
+            width: crate::grid::ID_W,
+            align: 1,
+            is_id: true,
+            is_name: false,
+        }];
+        let mut x = crate::grid::ID_W;
+        for &(col, w) in &app.task_cols {
+            let col_w = w.max(16.0);
+            let visible = x + (col_w * 0.4).min(24.0) <= app.grid_width;
+            x += col_w;
+            if matches!(col, TCol::Indicators | TCol::Mode) {
+                continue;
+            }
+            if visible || selected_tcols.is_empty() {
+                selected_tcols.push(col);
+                print_cols.push(PrintCol {
+                    title: app.col_title(col),
+                    width: col_w,
+                    align: app.col_alignment(col),
+                    is_id: false,
+                    is_name: col == TCol::Name,
+                });
+            }
+        }
+        if selected_tcols.is_empty() {
+            selected_tcols.push(TCol::Name);
+            print_cols.push(PrintCol {
+                title: app.col_title(TCol::Name),
+                width: 240.0,
+                align: 0,
+                is_id: false,
+                is_name: true,
+            });
+        }
+
         let pos: HashMap<u32, usize> = rows.iter().enumerate().map(|(k, &i)| (doc.tasks[i].uid, k)).collect();
         let numbers = doc.outline_numbers();
         let out_rows = rows
@@ -111,6 +164,11 @@ impl ExportData {
                 let t = &doc.tasks[i];
                 let b0 = t.baseline(0);
                 let bcost = b0.and_then(|b| b.cost);
+                let mut cells = Vec::with_capacity(selected_tcols.len() + 1);
+                cells.push((i + 1).to_string());
+                for &col in &selected_tcols {
+                    cells.push(app.cell_text(i, col));
+                }
                 ExportRow {
                     id: i + 1,
                     level: t.outline_level,
@@ -143,6 +201,7 @@ impl ExportData {
                     deadline: t.deadline,
                     priority: t.priority,
                     total_slack: crate::fileio::format_duration(t.total_slack),
+                    cells,
                     links: t.predecessors.iter().filter_map(|l| pos.get(&l.pred_uid).map(|&k| (k, l.kind))).collect(),
                 }
             })
@@ -168,8 +227,19 @@ impl ExportData {
         } else {
             app.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into())
         };
-        let start = doc.tasks.iter().map(|t| t.start).min().unwrap_or(doc.start).min(doc.start);
-        let finish = doc.finish_date().max(start);
+        let start = rows
+            .iter()
+            .map(|&i| doc.tasks[i].start)
+            .min()
+            .or_else(|| doc.tasks.iter().map(|t| t.start).min())
+            .unwrap_or(doc.start);
+        let finish = rows
+            .iter()
+            .map(|&i| doc.tasks[i].finish)
+            .max()
+            .or_else(|| doc.tasks.iter().map(|t| t.finish).max())
+            .unwrap_or(doc.start)
+            .max(start);
         let today = chrono::Local::now().date_naive();
         let status_date = doc.status_date.unwrap_or(today);
         let scurve = doc.tasks.iter().any(|t| !t.is_summary && t.active).then(|| crate::scurve::compute(doc, status_date, 0, 0));
@@ -221,6 +291,7 @@ impl ExportData {
             page_h: A4.1,
             subtitle: sub.join("   ·   "),
             signoff: app.print.signoff,
+            print_cols,
         }
     }
 }
@@ -1245,9 +1316,39 @@ pub fn preview(d: &ExportData) -> Vec<Vec<PrevOp>> {
 
 fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<PrevOp>>) {
     let mut fonts = Fonts::new();
-    // table columns: ID, Task Name, Duration, Start, Finish
-    let cols: [(&str, f32, u8); 5] = [("ID", 22.0, 1), ("Task Name", 178.0, 0), ("Duration", 50.0, 2), ("Start", 58.0, 2), ("Finish", 58.0, 2)];
-    let table_w: f32 = cols.iter().map(|c| c.1).sum();
+    // Dynamic table columns mirrored from the user's active Gantt view (scaled proportionally to fit the page).
+    let content_w = (d.page_w - 2.0 * MARGIN).max(120.0);
+    let fallback_cols: Vec<PrintCol>;
+    let pcols: &[PrintCol] = if d.print_cols.is_empty() {
+        fallback_cols = vec![
+            PrintCol { title: tr("ID").to_string(), width: 34.0, align: 1, is_id: true, is_name: false },
+            PrintCol { title: tr("Task Name").to_string(), width: 240.0, align: 0, is_id: false, is_name: true },
+            PrintCol { title: tr("Duration").to_string(), width: 74.0, align: 2, is_id: false, is_name: false },
+            PrintCol { title: tr("Start").to_string(), width: 96.0, align: 2, is_id: false, is_name: false },
+            PrintCol { title: tr("Finish").to_string(), width: 96.0, align: 2, is_id: false, is_name: false },
+        ];
+        &fallback_cols
+    } else {
+        &d.print_cols
+    };
+    let sum_px: f32 = pcols.iter().map(|c| c.width.max(16.0)).sum::<f32>().max(1.0);
+    let natural_w = sum_px * 0.62;
+    let table_w = natural_w.clamp(content_w * 0.18, content_w * 0.66);
+    let scale = table_w / sum_px;
+    let mut col_widths: Vec<f32> = Vec::with_capacity(pcols.len());
+    if pcols.len() > 1 && pcols[0].is_id {
+        let id_w = (pcols[0].width * scale).clamp(18.0, 28.0);
+        col_widths.push(id_w);
+        let rest_px: f32 = pcols[1..].iter().map(|c| c.width.max(16.0)).sum::<f32>().max(1.0);
+        let rest_scale = (table_w - id_w).max(10.0) / rest_px;
+        for c in &pcols[1..] {
+            col_widths.push(c.width.max(16.0) * rest_scale);
+        }
+    } else {
+        for c in pcols {
+            col_widths.push(c.width.max(16.0) * scale);
+        }
+    }
     let top = MARGIN + if d.subtitle.is_empty() { 34.0 } else { 44.0 };
     let footer_h = 22.0;
     let chart_x = MARGIN + table_w + 2.0;
@@ -1290,10 +1391,10 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
 
         // ---- table header
         let mut x = MARGIN;
-        for (h, w, _) in cols.iter() {
-            cv.fill_rect(x, top, *w, HEAD_H, title_bg);
-            cv.stroke_rect(x, top, *w, HEAD_H, grid, 0.4);
-            cv.text_in(x, top, *w, HEAD_H, FONT, true, tr(h), 1, ink);
+        for (col, &w) in pcols.iter().zip(col_widths.iter()) {
+            cv.fill_rect(x, top, w, HEAD_H, title_bg);
+            cv.stroke_rect(x, top, w, HEAD_H, grid, 0.4);
+            cv.text_in(x, top, w, HEAD_H, FONT, true, &shape(&col.title), 1, ink);
             x += w;
         }
 
@@ -1348,22 +1449,17 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
             let color = if !r.active { rgb(0x99, 0x99, 0x99) } else { ink };
             let bold = r.summary;
             let mut x = MARGIN;
-            for (c, (_, w, align)) in cols.iter().enumerate() {
-                let text = match c {
-                    0 => r.id.to_string(),
-                    1 => shape(&r.name),
-                    2 => shape(&r.duration),
-                    3 => shape(&r.start_text),
-                    _ => shape(&r.finish_text),
-                };
-                if c == 0 {
-                    cv.fill_rect(x, y, *w, ROW_H, header_bg);
+            for (c, (col, &w)) in pcols.iter().zip(col_widths.iter()).enumerate() {
+                let raw = r.cells.get(c).map(|s| s.as_str()).unwrap_or("");
+                let text = if col.is_id { raw.to_string() } else { shape(raw) };
+                if col.is_id {
+                    cv.fill_rect(x, y, w, ROW_H, header_bg);
                 }
-                if c == 1 {
-                    let indent = (r.level.saturating_sub(1) as f32 * 8.0).min(80.0);
-                    cv.text_in(x + indent, y, *w - indent, ROW_H, FONT, bold, &text, 0, color);
+                if col.is_name {
+                    let indent = (r.level.saturating_sub(1) as f32 * 8.0).min((w * 0.45).max(0.0));
+                    cv.text_in(x + indent, y, (w - indent).max(4.0), ROW_H, FONT, bold, &text, col.align, color);
                 } else {
-                    cv.text_in(x, y, *w, ROW_H, FONT, bold, &text, *align, color);
+                    cv.text_in(x, y, w, ROW_H, FONT, bold, &text, col.align, color);
                 }
                 cv.line(&[(x + w, y), (x + w, y + ROW_H)], grid, 0.3, None);
                 x += w;
@@ -2392,6 +2488,69 @@ mod tests {
         assert_eq!(face.number_of_glyphs(), f.face.number_of_glyphs());
         assert!(face.outline_glyph(ttf_parser::GlyphId(g), &mut NullOutline).is_some());
         assert!(sub.len() < f.data.len());
+    }
+
+    #[test]
+    fn print_follows_adjusted_columns_and_tight_date_range() {
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::with_ctx(&ctx, None);
+        let mut p = Project::new();
+        p.tasks.clear();
+        // Simulate stale doc.start 2 years earlier than actual tasks
+        p.start = NaiveDate::from_ymd_opt(2024, 1, 10).unwrap();
+        let mut t1 = p.new_task("Excavation");
+        t1.manual = true;
+        t1.start = NaiveDate::from_ymd_opt(2026, 2, 19).unwrap();
+        t1.duration = 10 * 480;
+        t1.percent_complete = 50;
+        let mut t2 = p.new_task("Foundation");
+        t2.manual = true;
+        t2.start = NaiveDate::from_ymd_opt(2026, 3, 6).unwrap();
+        t2.duration = 25 * 480;
+        t2.percent_complete = 25;
+        p.tasks.push(t1);
+        p.tasks.push(t2);
+        app.doc = p;
+        app.recalc();
+
+        // Customize columns & widen splitter just like user view
+        app.task_cols = vec![
+            (TCol::Indicators, 26.0),
+            (TCol::Mode, 26.0),
+            (TCol::Name, 200.0),
+            (TCol::Percent, 60.0),
+            (TCol::Duration, 70.0),
+            (TCol::Start, 90.0),
+            (TCol::Finish, 90.0),
+            (TCol::Resources, 110.0),
+            (TCol::Predecessors, 80.0),
+        ];
+        app.grid_width = 900.0;
+
+        let d = app.print_data();
+        // Date range must tightly fit visible tasks (starting 2026-02-19), NOT stale doc.start 2024-01-10
+        assert_eq!(d.start, NaiveDate::from_ymd_opt(2026, 2, 19).unwrap());
+        assert_eq!(d.finish, app.doc.tasks[1].finish);
+        assert!(d.finish >= NaiveDate::from_ymd_opt(2026, 4, 1).unwrap());
+
+        // Columns must include ID + all 7 non-icon columns in the exact adjusted order
+        assert_eq!(d.print_cols.len(), 8);
+        assert!(d.print_cols[0].is_id);
+        assert!(d.print_cols[1].is_name);
+        assert_eq!(d.rows[0].cells.len(), 8);
+        assert_eq!(d.rows[0].cells[2], "50%");
+
+        // Narrowing grid_width should hide columns beyond the splitter
+        app.grid_width = 340.0;
+        let d_narrow = app.print_data();
+        assert!(d_narrow.print_cols.len() < d.print_cols.len(), "narrower grid_width should print fewer columns");
+        assert!(d_narrow.print_cols.len() >= 2);
+
+        // Preview and PDF generation must succeed cleanly
+        let prev = preview(&d);
+        assert!(!prev.is_empty());
+        let pdf = pdf_bytes(&d);
+        assert!(pdf.starts_with(b"%PDF-1.4"));
     }
 
     struct NullOutline;

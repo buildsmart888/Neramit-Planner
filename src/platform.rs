@@ -4,11 +4,13 @@
 use std::path::PathBuf;
 
 /// Returns true when compiled for Windows.
+#[allow(dead_code)]
 pub const fn is_windows() -> bool {
     cfg!(target_os = "windows")
 }
 
 /// Returns the current target OS name ("windows", "macos", "linux", etc.).
+#[allow(dead_code)]
 pub const fn os_name() -> &'static str {
     std::env::consts::OS
 }

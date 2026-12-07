@@ -2267,8 +2267,10 @@ fn print_page(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         });
         if app.print.specific_dates {
             if app.print.from.is_empty() {
-                app.print.from = app.fmt_date(app.doc.start);
-                app.print.to = app.fmt_date(app.doc.finish_date());
+                let min_s = app.doc.tasks.iter().map(|t| t.start).min().unwrap_or(app.doc.start);
+                let max_f = app.doc.tasks.iter().map(|t| t.finish).max().unwrap_or_else(|| app.doc.finish_date()).max(min_s);
+                app.print.from = app.fmt_date(min_s);
+                app.print.to = app.fmt_date(max_f);
             }
             ui.horizontal(|ui| {
                 ui.label(tr("Dates:"));
