@@ -667,7 +667,24 @@ pub fn task_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                     cp.rect_filled(cr, 0.0, theme::rgb(bg));
                 }
                 // (an inactive task and a task of another project are grey, as in MPP)
-                let text_color = st.color.map(theme::rgb).unwrap_or(if !t.active || t.external.is_some() { theme::DISABLED } else { theme::TEXT });
+                let mut text_color = st.color.map(theme::rgb).unwrap_or(if !t.active || t.external.is_some() { theme::DISABLED } else { theme::TEXT });
+                if st.color.is_none() && t.active {
+                    match col {
+                        TCol::ScheduleStatus => {
+                            let (r, g, b) = app.doc.task_progress_status(i, app.doc.cut_off_date()).rgb();
+                            text_color = Color32::from_rgb(r, g, b);
+                        }
+                        TCol::SlipDays => {
+                            let slip = app.doc.task_slip_days(i, app.doc.cut_off_date());
+                            if slip < 0 {
+                                text_color = Color32::from_rgb(0xDC, 0x26, 0x26);
+                            } else if slip > 0 {
+                                text_color = Color32::from_rgb(0x10, 0x98, 0x5C);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 let align = app.col_alignment(*col);
                 let wrap = app.wrap_cols.contains(col);
                 match col {

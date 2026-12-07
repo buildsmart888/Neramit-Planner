@@ -711,6 +711,15 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         Some(b) => Rect::from_min_max(Pos2::new(body.left(), b.bottom()), body.max),
         None => body,
     };
+    let pct_table_rect = if app.show_percent_table && body.height() > 160.0 {
+        Some(Rect::from_min_max(Pos2::new(body.left(), body.bottom() - 104.0), body.max))
+    } else {
+        None
+    };
+    let body = match pct_table_rect {
+        Some(tr) => Rect::from_min_max(body.min, Pos2::new(body.right(), tr.top())),
+        None => body,
+    };
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, theme::bg());
 
@@ -851,10 +860,16 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
     if let Some(sd) = app.doc.status_date {
         let g = gl(GridKind::StatusDate);
         let lt = if g.normal == LineType::None { LineType::Dashed } else { g.normal };
-        let col = if g.normal == LineType::None { Color32::from_rgb(0xC4, 0x31, 0x4B) } else { theme::rgb(g.normal_color) };
+        let col = if g.normal == LineType::None { Color32::from_rgb(0x25, 0x63, 0xEB) } else { theme::rgb(g.normal_color) };
         let x = s.x(sd) + ppd;
         theme::styled_line(&bp, Pos2::new(x, body.top()), Pos2::new(x, body.bottom()), lt, col);
-        draw_badge(&hp, x, tr("Status"), col);
+        draw_badge(&hp, x, tr("Cut-Off"), col);
+    }
+    if let Some(td) = app.doc.target_date {
+        let col = Color32::from_rgb(0xDC, 0x26, 0x26);
+        let x = s.x(td) + ppd;
+        theme::styled_line(&bp, Pos2::new(x, body.top()), Pos2::new(x, body.bottom()), LineType::Solid, col);
+        draw_badge(&hp, x, tr("Target"), col);
     }
 
     // ---------------- bar geometry (main bar of every visible task)
@@ -1032,6 +1047,14 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                 } else {
                     [0xB4, 0x9C, 0xDC]
                 };
+            } else if app.status_bar_colors && is_main && !t.is_summary && !t.is_milestone() && t.active {
+                let st_prog = app.doc.task_progress_status(i, app.doc.cut_off_date());
+                if t.critical && fmt.show_critical && st_prog == crate::model::TaskProgressStatus::Delay {
+                    look.middle.color = [0xDC, 0x26, 0x26];
+                } else {
+                    let (r, g, b) = st_prog.rgb();
+                    look.middle.color = [r, g, b];
+                }
             }
             let texts = if is_main { t.bar_text.unwrap_or(st.text) } else { st.text };
             if is_main {
@@ -1240,6 +1263,11 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         if y1 >= body.top() && y1 <= body.bottom() + 2.0 {
             bp.line_segment([Pos2::new(body.left(), y1 - 0.5), Pos2::new(body.right(), y1 - 0.5)], Stroke::new(2.0_f32, theme::ROW_SEL_LINE));
         }
+    }
+
+    // ---------------- Phase 2: S-Curve Overlay, Manpower Histogram Overlay, and Synchronized Bottom % Table
+    if app.show_manpower_overlay || app.show_scurve_overlay || pct_table_rect.is_some() {
+        draw_gantt_overlays(app, &bp, &p, &s, body, pct_table_rect);
     }
 
     // ---------------- interactions
@@ -1897,6 +1925,211 @@ pub fn vertical_text(p: &egui::Painter, r: Rect, text: &str, color: Color32) {
     let mut shape = egui::epaint::TextShape::new(pos, galley, color);
     shape.angle = -std::f32::consts::FRAC_PI_2;
     p.add(shape);
+}
+
+/// Phase 2: S-Curve overlay, weekly Manpower stacked histogram overlay, and synchronized bottom % Table.
+fn draw_gantt_overlays(app: &App, bp: &egui::Painter, full_p: &egui::Painter, s: &Scale, body: Rect, pct_table_rect: Option<Rect>) {
+    if app.doc.tasks.is_empty() {
+        return;
+    }
+    let cut_off = app.doc.cut_off_date();
+    let sc = crate::scurve::compute(&app.doc, cut_off, 0, 0);
+
+    let fg_text = if theme::is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF4) } else { theme::TEXT };
+    // 1. Manpower Stacked Histogram Overlay (translucent bars anchored to bottom of Gantt body)
+    if app.show_manpower_overlay && sc.ends.len() >= 2 {
+        let palette = [
+            Color32::from_rgba_unmultiplied(139, 92, 246, 150),  // purple
+            Color32::from_rgba_unmultiplied(16, 185, 129, 150),  // emerald
+            Color32::from_rgba_unmultiplied(59, 130, 246, 150),  // blue
+            Color32::from_rgba_unmultiplied(245, 158, 11, 150),  // amber
+            Color32::from_rgba_unmultiplied(236, 72, 153, 150),  // pink
+        ];
+        // Compute headcount per period from active leaf tasks overlapping each period
+        let mut period_counts: Vec<Vec<(usize, f64)>> = Vec::with_capacity(sc.ends.len() - 1);
+        let mut max_head: f64 = 1.0;
+        for k in 0..(sc.ends.len() - 1) {
+            let p0 = sc.ends[k];
+            let p1 = sc.ends[k + 1] - Duration::days(1);
+            let mut by_res: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+            for t in &app.doc.tasks {
+                if t.is_summary || !t.active || t.finish < p0 || t.start > p1 {
+                    continue;
+                }
+                if t.assignments.is_empty() {
+                    *by_res.entry(0).or_insert(0.0) += 1.0;
+                } else {
+                    for a in &t.assignments {
+                        let ridx = app.doc.resources.iter().position(|r| r.uid == a.res_uid).unwrap_or(0);
+                        *by_res.entry(ridx).or_insert(0.0) += (a.units / 100.0).max(0.5);
+                    }
+                }
+            }
+            let total: f64 = by_res.values().sum();
+            if total > max_head {
+                max_head = total;
+            }
+            period_counts.push(by_res.into_iter().collect());
+        }
+        let max_bar_h = (body.height() * 0.36).max(24.0);
+        for (k, buckets) in period_counts.iter().enumerate() {
+            let total: f64 = buckets.iter().map(|(_, v)| *v).sum();
+            if total <= 0.0 {
+                continue;
+            }
+            let x0 = s.x(sc.ends[k]);
+            let x1 = s.x(sc.ends[k + 1]);
+            if x1 < body.left() || x0 > body.right() {
+                continue;
+            }
+            let bar_w = ((x1 - x0) * 0.48).clamp(4.0, 22.0);
+            let cx = (x0 + x1) * 0.5;
+            let mut cur_y = body.bottom() - 4.0;
+            for (ridx, val) in buckets {
+                let seg_h = (*val / max_head) as f32 * max_bar_h;
+                let r = Rect::from_min_max(Pos2::new(cx - bar_w * 0.5, cur_y - seg_h), Pos2::new(cx + bar_w * 0.5, cur_y));
+                bp.rect_filled(r, 1.5, palette[ridx % palette.len()]);
+                cur_y -= seg_h;
+            }
+            if x1 - x0 >= 18.0 {
+                bp.text(Pos2::new(cx, cur_y - 2.0), Align2::CENTER_BOTTOM, format!("{:.0}", total.round()), FontId::proportional(9.5), fg_text);
+            }
+        }
+    }
+
+    // 2. S-Curve Overlay directly over the Gantt bars (0% bottom -> 100% top)
+    if app.show_scurve_overlay && sc.ends.len() >= 2 {
+        let pad_top = 18.0;
+        let pad_bot = 16.0;
+        let usable_h = (body.height() - pad_top - pad_bot).max(24.0);
+        let y_of_pct = |pct: f64| body.bottom() - pad_bot - (pct.clamp(0.0, 100.0) as f32 / 100.0) * usable_h;
+
+        // Right-edge subtle % axis labels
+        for pct in [0, 25, 50, 75, 100] {
+            let y = y_of_pct(pct as f64);
+            bp.line_segment([Pos2::new(body.right() - 4.0, y), Pos2::new(body.right(), y)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 120, 120, 120)));
+            bp.text(Pos2::new(body.right() - 6.0, y), Align2::RIGHT_CENTER, format!("{pct}%"), FontId::proportional(8.5), theme::text_dim());
+        }
+
+        let draw_curve = |vals: &[f64], col: Color32, dashed: bool, label_above: bool| {
+            let mut pts: Vec<Pos2> = Vec::with_capacity(vals.len());
+            for (k, &v) in vals.iter().enumerate() {
+                if let Some(&d) = sc.ends.get(k) {
+                    pts.push(Pos2::new(s.x(d), y_of_pct(v)));
+                }
+            }
+            if pts.len() < 2 {
+                return;
+            }
+            if dashed {
+                for w in pts.windows(2) {
+                    theme::styled_line(bp, w[0], w[1], LineType::Dashed, col);
+                }
+            } else {
+                bp.add(Shape::line(pts.clone(), Stroke::new(2.0, col)));
+            }
+            let mut last_lbl_x = f32::NEG_INFINITY;
+            for (k, (&pt, &v)) in pts.iter().zip(vals.iter()).enumerate() {
+                if pt.x < body.left() - 20.0 || pt.x > body.right() + 20.0 {
+                    continue;
+                }
+                bp.circle_filled(pt, 2.8, col);
+                let is_last = k + 1 == vals.len();
+                if is_last || (k > 0 && pt.x - last_lbl_x >= 44.0) {
+                    let dy = if label_above { -6.0 } else { 8.0 };
+                    let align = if label_above { Align2::CENTER_BOTTOM } else { Align2::CENTER_TOP };
+                    bp.text(Pos2::new(pt.x, pt.y + dy), align, format!("{v:.1}%"), FontId::proportional(9.0), col);
+                    last_lbl_x = pt.x;
+                }
+            }
+        };
+
+        // Plan (blue), Forecast/Current if baseline exists (amber dashed), Actual (emerald green)
+        draw_curve(&sc.plan, Color32::from_rgb(0x25, 0x63, 0xEB), false, true);
+        if let Some(ref cur) = sc.current {
+            draw_curve(cur, Color32::from_rgb(0xD9, 0x77, 0x06), true, false);
+        }
+        draw_curve(&sc.actual, Color32::from_rgb(0x10, 0x98, 0x5C), false, false);
+    }
+
+    // 3. Synchronized Bottom % Table aligned with the Gantt timescale
+    if let Some(tr) = pct_table_rect {
+        let tp = full_p.with_clip_rect(tr);
+        let bg = theme::surface();
+        let border = if theme::is_dark() { Color32::from_rgb(0x3A, 0x42, 0x4E) } else { Color32::from_rgb(0xD4, 0xD4, 0xD4) };
+        tp.rect_filled(tr, 0.0, bg);
+        tp.hline(tr.x_range(), tr.top(), Stroke::new(1.5, theme::accent()));
+
+        let total_cost: f64 = app.doc.tasks.iter().filter(|t| !t.is_summary && t.active).map(|t| t.cost.max(0.0)).sum();
+        let row_h = tr.height() / 5.0;
+        let row_defs: [(&str, Color32, Color32); 5] = [
+            (if sc.weekly { "Project Week" } else { "Project Month" }, theme::header_bg(), fg_text),
+            ("% Plan (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) }, Color32::from_rgb(0x25, 0x63, 0xEB)),
+            ("% Actual (ACC)", if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) }, Color32::from_rgb(0x10, 0x98, 0x5C)),
+            ("Forecast (ACC)", if theme::is_dark() { Color32::from_rgb(0x33, 0x29, 0x1B) } else { Color32::from_rgb(0xFF, 0xFB, 0xEB) }, Color32::from_rgb(0xB4, 0x53, 0x09)),
+            ("Cash Flow (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2C, 0x2E) } else { Color32::from_rgb(0xF0, 0xFD, 0xFA) }, Color32::from_rgb(0x0F, 0x76, 0x6E)),
+        ];
+
+        for (ridx, (_, rbg, _)) in row_defs.iter().enumerate() {
+            let y0 = tr.top() + ridx as f32 * row_h;
+            let rr = Rect::from_min_max(Pos2::new(tr.left(), y0), Pos2::new(tr.right(), y0 + row_h));
+            tp.rect_filled(rr, 0.0, *rbg);
+            tp.hline(tr.x_range(), y0 + row_h, Stroke::new(0.5, border));
+        }
+
+        let label_w = 104.0;
+        if sc.ends.len() >= 2 {
+            for k in 1..sc.ends.len() {
+                let x0 = s.x(sc.ends[k - 1]);
+                let x1 = s.x(sc.ends[k]);
+                if x1 < tr.left() + label_w || x0 > tr.right() {
+                    continue;
+                }
+                let cx = (x0 + x1) * 0.5;
+                let w = x1 - x0;
+                tp.vline(x0, tr.y_range(), Stroke::new(0.5, border));
+                if w < 24.0 {
+                    continue;
+                }
+                let p_lbl = if sc.weekly { format!("W{k}") } else { format!("M{k}") };
+                let plan_v = sc.plan.get(k).copied().unwrap_or(0.0);
+                let act_v = sc.actual.get(k).copied();
+                let fore_pct = sc.current.as_ref().and_then(|c| c.get(k).copied()).unwrap_or(plan_v);
+                let fore_str = if total_cost > 0.0 {
+                    format!("{:.0}", total_cost * fore_pct / 100.0)
+                } else {
+                    format!("{fore_pct:.1}%")
+                };
+                let cf_str = match act_v {
+                    Some(av) if total_cost > 0.0 => format!("{:.0}", total_cost * av / 100.0),
+                    Some(av) => format!("{av:.1}%"),
+                    None => "-".into(),
+                };
+                let vals = [
+                    p_lbl,
+                    format!("{plan_v:.1}%"),
+                    act_v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "-".into()),
+                    fore_str,
+                    cf_str,
+                ];
+                for (ridx, txt) in vals.iter().enumerate() {
+                    let cy = tr.top() + (ridx as f32 + 0.5) * row_h;
+                    tp.text(Pos2::new(cx, cy), Align2::CENTER_CENTER, txt, FontId::proportional(9.5), row_defs[ridx].2);
+                }
+            }
+        }
+
+        // Sticky left label column so row titles remain visible while scrolling
+        let lrect = Rect::from_min_max(tr.min, Pos2::new(tr.left() + label_w, tr.bottom()));
+        for (ridx, (lbl, rbg, fg)) in row_defs.iter().enumerate() {
+            let y0 = tr.top() + ridx as f32 * row_h;
+            let rr = Rect::from_min_max(Pos2::new(lrect.left(), y0), Pos2::new(lrect.right(), y0 + row_h));
+            tp.rect_filled(rr, 0.0, *rbg);
+            tp.hline(lrect.x_range(), y0 + row_h, Stroke::new(0.5, border));
+            tp.text(Pos2::new(lrect.left() + 6.0, y0 + row_h * 0.5), Align2::LEFT_CENTER, *lbl, FontId::proportional(9.5), *fg);
+        }
+        tp.vline(lrect.right(), tr.y_range(), Stroke::new(1.0, border));
+    }
 }
 
 #[cfg(test)]

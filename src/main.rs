@@ -470,12 +470,66 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
         }
     }
     if !this.quick_search.is_empty() || this.quick_filter != 0 {
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         let vis = this.visible_rows().len();
         ui.label(egui::RichText::new(trf("{} shown", &[&vis.to_string()])).small().color(theme::accent()));
         if ui.small_button(tr("Clear")).clicked() {
             this.quick_search.clear();
             this.quick_filter = 0;
+        }
+    }
+    ui.separator();
+    // Master Schedule overlay & WBS controls
+    let wbs_lbl = if this.wbs_max_level == 0 { "WBS: All".to_string() } else { format!("WBS: L{}", this.wbs_max_level) };
+    egui::ComboBox::from_id_salt("wbs_level_filter").width(76.0).selected_text(wbs_lbl).show_ui(ui, |ui| {
+        ui.selectable_value(&mut this.wbs_max_level, 0, "All Levels");
+        for lvl in 1..=4u8 {
+            ui.selectable_value(&mut this.wbs_max_level, lvl, format!("Level {lvl}"));
+        }
+    });
+    if ui.selectable_label(this.show_scurve_overlay, "S-Curve").on_hover_text(tr("Overlay Plan/Actual S-Curve on Gantt chart")).clicked() {
+        this.show_scurve_overlay = !this.show_scurve_overlay;
+    }
+    if ui.selectable_label(this.show_percent_table, "% Table").on_hover_text(tr("Show synchronized % Plan / % Actual / Cash Flow summary table")).clicked() {
+        this.show_percent_table = !this.show_percent_table;
+    }
+    if ui.selectable_label(this.show_manpower_overlay, tr("Manpower")).on_hover_text(tr("Overlay weekly resource headcount bars on Gantt chart")).clicked() {
+        this.show_manpower_overlay = !this.show_manpower_overlay;
+    }
+    if ui.selectable_label(this.status_bar_colors, tr("Status Color")).on_hover_text(tr("Color bars by progress status (Finished/Ahead/On Plan/Delay)")).clicked() {
+        this.status_bar_colors = !this.status_bar_colors;
+    }
+    if ui.small_button(tr("Master Cols")).on_hover_text(tr("Switch columns to WBS, Name, Start, Finish, Days, % Plan, % Act, Status, % Fut, +Days")).clicked() {
+        this.apply_construction_columns();
+    }
+    ui.separator();
+    // Inline Cut-Off & Target Date pickers
+    if this.cut_off_buf.is_empty() {
+        this.cut_off_buf = this.fmt_date(this.doc.cut_off_date());
+    }
+    if this.target_buf.is_empty() {
+        this.target_buf = this.fmt_date(this.doc.effective_target_date());
+    }
+    ui.label(egui::RichText::new("Cut-Off:").small().color(Color32::from_rgb(0x25, 0x63, 0xEB)));
+    let r_co = ui.add(egui::TextEdit::singleline(&mut this.cut_off_buf).desired_width(78.0));
+    if r_co.lost_focus() {
+        if let Some(d) = this.parse_date(&this.cut_off_buf) {
+            this.doc.status_date = Some(d);
+            this.cut_off_buf = this.fmt_date(d);
+            this.dirty = true;
+        } else {
+            this.cut_off_buf = this.fmt_date(this.doc.cut_off_date());
+        }
+    }
+    ui.label(egui::RichText::new("Target:").small().color(Color32::from_rgb(0xDC, 0x26, 0x26)));
+    let r_tg = ui.add(egui::TextEdit::singleline(&mut this.target_buf).desired_width(78.0));
+    if r_tg.lost_focus() {
+        if let Some(d) = this.parse_date(&this.target_buf) {
+            this.doc.target_date = Some(d);
+            this.target_buf = this.fmt_date(d);
+            this.dirty = true;
+        } else {
+            this.target_buf = this.fmt_date(this.doc.effective_target_date());
         }
     }
 }

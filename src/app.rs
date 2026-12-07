@@ -117,10 +117,18 @@ pub enum TCol {
     HyperlinkAddress,
     HyperlinkSubAddress,
     Sprint,
+    /// Planned % complete as of Plan Cut-Off (status_date).
+    PlanPercent,
+    /// Planned % complete as of Target Date (lookahead).
+    FuturePercent,
+    /// Construction schedule status (FINISHED / AHEAD / ON PLAN / DELAY / NOT START).
+    ScheduleStatus,
+    /// Schedule variance in days (+ahead / -delay) relative to Plan Cut-Off.
+    SlipDays,
 }
 
 impl TCol {
-    pub const ALL: [TCol; 51] = [
+    pub const ALL: [TCol; 55] = [
         TCol::Indicators,
         TCol::Mode,
         TCol::Name,
@@ -131,6 +139,10 @@ impl TCol {
         TCol::Successors,
         TCol::Resources,
         TCol::Percent,
+        TCol::PlanPercent,
+        TCol::FuturePercent,
+        TCol::ScheduleStatus,
+        TCol::SlipDays,
         TCol::Cost,
         TCol::TotalSlack,
         TCol::OutlineNumber,
@@ -185,6 +197,10 @@ impl TCol {
             TCol::Successors => "Successors",
             TCol::Resources => "Resource Names",
             TCol::Percent => "% Complete",
+            TCol::PlanPercent => "% Plan",
+            TCol::FuturePercent => "% Fut",
+            TCol::ScheduleStatus => "Status (Plan)",
+            TCol::SlipDays => "+Days",
             TCol::Cost => "Cost",
             TCol::TotalSlack => "Total Slack",
             TCol::OutlineNumber => "Outline Number",
@@ -236,7 +252,7 @@ impl TCol {
     /// Default data alignment (the standard Entry table): 0 left, 1 center, 2 right.
     pub fn default_align(self) -> u8 {
         match self {
-            TCol::Percent | TCol::Cost | TCol::TotalSlack | TCol::Uid | TCol::Priority | TCol::PhysicalPercent | TCol::FreeSlack | TCol::Work | TCol::ActualWork | TCol::ActualCost
+            TCol::Percent | TCol::PlanPercent | TCol::FuturePercent | TCol::SlipDays | TCol::Cost | TCol::TotalSlack | TCol::Uid | TCol::Priority | TCol::PhysicalPercent | TCol::FreeSlack | TCol::Work | TCol::ActualWork | TCol::ActualCost
             | TCol::FixedCost
             | TCol::BaselineCost
             | TCol::CostVariance
@@ -245,7 +261,7 @@ impl TCol {
             | TCol::WorkVariance
             | TCol::RemainingWork
             | TCol::PercentWorkComplete => 2,
-            TCol::Indicators | TCol::Mode | TCol::Critical => 1,
+            TCol::Indicators | TCol::Mode | TCol::Critical | TCol::ScheduleStatus => 1,
             TCol::Custom(f) if matches!(f.kind, crate::custom::CfKind::Number | crate::custom::CfKind::Cost) => 2,
             _ => 0,
         }
@@ -258,7 +274,9 @@ impl TCol {
             TCol::Duration => 70.0,
             TCol::Start | TCol::Finish | TCol::Deadline | TCol::ConstraintDate => 92.0,
             TCol::ActualStart | TCol::ActualFinish | TCol::BaselineStart | TCol::BaselineFinish | TCol::EarlyStart | TCol::EarlyFinish | TCol::LateStart | TCol::LateFinish => 92.0,
-            TCol::Status => 90.0,
+            TCol::Status | TCol::ScheduleStatus => 88.0,
+            TCol::PlanPercent | TCol::FuturePercent => 66.0,
+            TCol::SlipDays => 56.0,
             TCol::ConstraintType => 130.0,
             TCol::Priority | TCol::Wbs => 60.0,
             TCol::Predecessors | TCol::Successors => 90.0,
@@ -815,6 +833,16 @@ pub struct App {
     pub chart_view: (f32, f32),
     pub grid_width: f32,
     pub show_timeline: bool,
+    /// Construction Master Schedule Gantt overlays & toggles
+    pub show_scurve_overlay: bool,
+    pub show_percent_table: bool,
+    pub show_manpower_overlay: bool,
+    pub status_bar_colors: bool,
+    /// WBS Level filter (0 = All levels, 1..=4 = show up to level N)
+    pub wbs_max_level: u8,
+    /// Inline date edit buffers for Plan Cut-Off and Target Date in the Gantt bar
+    pub cut_off_buf: String,
+    pub target_buf: String,
     /// View > Macros: the macros recorded in this session (name, commands) and the one being
     /// recorded
     pub macros: Vec<(String, Vec<crate::ribbon::Cmd>)>,
@@ -986,6 +1014,13 @@ impl App {
             chart_view: (0.0, 800.0),
             grid_width: 620.0,
             show_timeline: true,
+            show_scurve_overlay: false,
+            show_percent_table: false,
+            show_manpower_overlay: false,
+            status_bar_colors: false,
+            wbs_max_level: 0,
+            cut_off_buf: String::new(),
+            target_buf: String::new(),
             show_details: false,
             drawing_tool: None,
             macros: load_macros(),
@@ -1386,13 +1421,35 @@ impl App {
 
     /// Task indices that are visible (not hidden under collapsed summaries).
     pub fn visible_rows(&self) -> Vec<usize> {
-        let rows = self.filtered_rows();
+        let mut rows = self.filtered_rows();
+        if self.wbs_max_level > 0 {
+            rows.retain(|&i| self.doc.tasks[i].outline_level <= self.wbs_max_level);
+        }
         if self.group == TaskGroup::None {
             return rows;
         }
         let mut rows: Vec<usize> = rows.into_iter().filter(|&i| !self.doc.tasks[i].is_summary).collect();
         rows.sort_by_key(|&i| self.group_of(i).0);
         rows
+    }
+
+    /// 1-click switch to the Construction Progress column preset (WBS, Name, Start, Finish, Days, % Plan, % Act, Status, % Fut, +Days).
+    pub fn apply_construction_columns(&mut self) {
+        self.task_cols = vec![
+            (TCol::Wbs, 48.0),
+            (TCol::Name, 210.0),
+            (TCol::Start, 84.0),
+            (TCol::Finish, 84.0),
+            (TCol::Duration, 60.0),
+            (TCol::PlanPercent, 62.0),
+            (TCol::Percent, 60.0),
+            (TCol::ScheduleStatus, 78.0),
+            (TCol::FuturePercent, 62.0),
+            (TCol::SlipDays, 52.0),
+        ];
+        self.grid_width = 840.0;
+        self.sel_col = 1;
+        self.status_bar_colors = true;
     }
 
     /// Rows after the filter + quick filter bar, in sort order (before grouping).
@@ -3594,6 +3651,31 @@ impl App {
             TCol::HyperlinkAddress => t.hyperlink_address.clone(),
             TCol::HyperlinkSubAddress => t.hyperlink_sub.clone(),
             TCol::Sprint => t.sprint.and_then(|u| self.doc.sprints.iter().find(|s| s.uid == u)).map(|s| s.name.clone()).unwrap_or_default(),
+            TCol::PlanPercent => {
+                let p = i.map(|idx| self.doc.task_plan_pct_at(idx, self.doc.cut_off_date())).unwrap_or(0.0);
+                format!("{p:.1}%")
+            }
+            TCol::FuturePercent => {
+                let p = i.map(|idx| self.doc.task_plan_pct_at(idx, self.doc.effective_target_date())).unwrap_or(0.0);
+                format!("{p:.1}%")
+            }
+            TCol::ScheduleStatus => match i {
+                Some(idx) => self.doc.task_progress_status(idx, self.doc.cut_off_date()).label().to_string(),
+                None => String::new(),
+            },
+            TCol::SlipDays => match i {
+                Some(idx) => {
+                    let d = self.doc.task_slip_days(idx, self.doc.cut_off_date());
+                    if d > 0 {
+                        format!("+{d}d")
+                    } else if d < 0 {
+                        format!("{d}d")
+                    } else {
+                        "0".into()
+                    }
+                }
+                None => "0".into(),
+            },
             TCol::Custom(f) => {
                 let du = self.dur_units();
                 let opts = self.doc.options.clone();

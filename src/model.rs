@@ -1257,6 +1257,39 @@ impl Calendar {
 
 }
 
+/// Construction schedule progress status relative to the Plan Cut-Off date.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskProgressStatus {
+    Finished,
+    Ahead,
+    OnPlan,
+    Delay,
+    NotStart,
+}
+
+impl TaskProgressStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskProgressStatus::Finished => "FINISHED",
+            TaskProgressStatus::Ahead => "AHEAD",
+            TaskProgressStatus::OnPlan => "ON PLAN",
+            TaskProgressStatus::Delay => "DELAY",
+            TaskProgressStatus::NotStart => "NOT START",
+        }
+    }
+
+    /// RGB color matching Thai construction master schedule conventions.
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            TaskProgressStatus::Finished => (16, 152, 92),  // Emerald green
+            TaskProgressStatus::Ahead => (14, 165, 132),    // Teal green
+            TaskProgressStatus::OnPlan => (59, 130, 246),   // Blue
+            TaskProgressStatus::Delay => (245, 158, 11),    // Amber / Orange
+            TaskProgressStatus::NotStart => (100, 149, 237),// Soft cornflower blue
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub title: String,
@@ -1266,9 +1299,20 @@ pub struct Project {
     pub company: String,
     #[serde(default)]
     pub manager: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub contractor: String,
+    #[serde(default)]
+    pub consultant: String,
+    #[serde(default)]
+    pub location: String,
     pub start: NaiveDate,
     #[serde(default)]
     pub status_date: Option<NaiveDate>,
+    /// Target lookahead date used for % Fut (Target %) and the red Target vertical line on Gantt.
+    #[serde(default)]
+    pub target_date: Option<NaiveDate>,
     pub calendar: Calendar,
     pub tasks: Vec<Task>,
     pub resources: Vec<Resource>,
@@ -1810,8 +1854,13 @@ impl Project {
             author: String::new(),
             company: String::new(),
             manager: String::new(),
+            owner: String::new(),
+            contractor: String::new(),
+            consultant: String::new(),
+            location: String::new(),
             start,
             status_date: None,
+            target_date: None,
             calendar: cal,
             tasks: Vec::new(),
             resources: Vec::new(),
@@ -1835,6 +1884,113 @@ impl Project {
             variations: Vec::new(),
             site_logs: Vec::new(),
         }
+    }
+
+    /// Effective Plan Cut-Off date (`status_date` if set, otherwise today).
+    pub fn cut_off_date(&self) -> NaiveDate {
+        self.status_date.unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
+    /// Effective Target / Lookahead date (`target_date` if set, otherwise `cut_off_date + 7 days`).
+    pub fn effective_target_date(&self) -> NaiveDate {
+        self.target_date.unwrap_or_else(|| self.cut_off_date() + chrono::Duration::days(7))
+    }
+
+    /// Planned % complete (0.0..=100.0) of task `i` as of `as_of` (inclusive).
+    /// Summary tasks roll up active leaf descendants weighted by cost (or duration when cost == 0).
+    pub fn task_plan_pct_at(&self, i: usize, as_of: NaiveDate) -> f64 {
+        let Some(t) = self.tasks.get(i) else { return 0.0 };
+        let leaf_pct = |task: &Task| -> f64 {
+            let (s, f) = task
+                .baseline(0)
+                .and_then(|b| Some((b.start?.date(), b.finish?.date())))
+                .unwrap_or((task.start, task.finish));
+            if as_of < s {
+                return 0.0;
+            }
+            if as_of >= f || f <= s {
+                return 100.0;
+            }
+            // Count working days inclusive of `as_of`
+            let mut total_w = 0u32;
+            let mut done_w = 0u32;
+            let mut d = s;
+            while d <= f {
+                if self.calendar.is_working(d) {
+                    total_w += 1;
+                    if d <= as_of {
+                        done_w += 1;
+                    }
+                }
+                d += chrono::Duration::days(1);
+            }
+            if total_w > 0 {
+                (done_w as f64 / total_w as f64 * 100.0).clamp(0.0, 100.0)
+            } else {
+                let total_c = ((f - s).num_days() + 1).max(1) as f64;
+                let done_c = ((as_of - s).num_days() + 1).max(0) as f64;
+                (done_c / total_c * 100.0).clamp(0.0, 100.0)
+            }
+        };
+        if !t.is_summary {
+            return leaf_pct(t);
+        }
+        // Roll up active leaf descendants
+        let base_lvl = t.outline_level;
+        let mut leaves: Vec<usize> = Vec::new();
+        for j in (i + 1)..self.tasks.len() {
+            if self.tasks[j].outline_level <= base_lvl {
+                break;
+            }
+            if !self.tasks[j].is_summary && self.tasks[j].active {
+                leaves.push(j);
+            }
+        }
+        if leaves.is_empty() {
+            return leaf_pct(t);
+        }
+        let use_cost = leaves.iter().any(|&j| self.tasks[j].cost > 0.0);
+        let mut w_sum = 0.0;
+        let mut p_sum = 0.0;
+        for &j in &leaves {
+            let tj = &self.tasks[j];
+            let w = if use_cost { tj.cost.max(0.0) } else { tj.dur_min.max(1) as f64 };
+            w_sum += w;
+            p_sum += w * leaf_pct(tj);
+        }
+        if w_sum > 0.0 { (p_sum / w_sum).clamp(0.0, 100.0) } else { 0.0 }
+    }
+
+    /// Construction schedule status of task `i` as of `cut_off`.
+    pub fn task_progress_status(&self, i: usize, cut_off: NaiveDate) -> TaskProgressStatus {
+        let Some(t) = self.tasks.get(i) else { return TaskProgressStatus::NotStart };
+        if t.percent_complete >= 100 {
+            return TaskProgressStatus::Finished;
+        }
+        let plan = self.task_plan_pct_at(i, cut_off);
+        let act = t.percent_complete as f64;
+        if plan <= 0.01 && act <= 0.01 {
+            TaskProgressStatus::NotStart
+        } else if act > plan + 0.5 {
+            TaskProgressStatus::Ahead
+        } else if act + 0.5 < plan {
+            TaskProgressStatus::Delay
+        } else {
+            TaskProgressStatus::OnPlan
+        }
+    }
+
+    /// Schedule variance in days relative to `cut_off` (negative = behind schedule, positive = ahead).
+    pub fn task_slip_days(&self, i: usize, cut_off: NaiveDate) -> i32 {
+        let Some(t) = self.tasks.get(i) else { return 0 };
+        let status = self.task_progress_status(i, cut_off);
+        if matches!(status, TaskProgressStatus::Finished | TaskProgressStatus::NotStart) {
+            return 0;
+        }
+        let plan = self.task_plan_pct_at(i, cut_off);
+        let act = t.percent_complete as f64;
+        let span = ((t.finish - t.start).num_days() + 1).max(1) as f64;
+        ((act - plan) / 100.0 * span).round() as i32
     }
 
     /// Total rain delay hours recorded in the Daily Site Log.
