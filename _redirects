@@ -1,1 +1,4 @@
-/* /index.html 200
+# SPA fallback is handled automatically by:
+# - wrangler.jsonc ("not_found_handling": "single-page-application") on Cloudflare Workers
+# - Automatic SPA fallback (no 404.html) on Cloudflare Pages
+# (Do not add `/* /index.html 200`, which triggers Cloudflare error 100324 infinite loop.)
