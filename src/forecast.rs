@@ -633,9 +633,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let ws = compute_worksheet(&app.doc);
     if want_csv {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("Forecast-Worksheet.csv").save_file() {
             match std::fs::write(&path, export_csv(&ws)) {
                 Ok(()) => app.status = format!("Exported {}", path.display()),
+                Err(e) => app.show_error(format!("Cannot export CSV: {e}")),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let csv = export_csv(&ws);
+            match crate::web_io::download_bytes("Forecast-Worksheet.csv", "text/csv;charset=utf-8", csv.as_bytes()) {
+                Ok(()) => app.status = "Downloaded Forecast-Worksheet.csv".into(),
                 Err(e) => app.show_error(format!("Cannot export CSV: {e}")),
             }
         }

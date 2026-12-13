@@ -231,9 +231,12 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
         Cmd::Export(e) => app.cmd_export(e),
         Cmd::Picture(save) => crate::picture::request(app, save),
         Cmd::ImportBoq => {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = rfd::FileDialog::new().set_title(crate::i18n::tr("Import BOQ").to_string()).add_filter("BOQ (*.xlsx; *.csv)", &["xlsx", "xlsm", "csv"]).pick_file() {
                 crate::boq::open(app, &p);
             }
+            #[cfg(target_arch = "wasm32")]
+            crate::web_io::pick_file(".xlsx,.xlsm,.csv", false, crate::web_io::PickKind::ImportBoq);
         }
         Cmd::Payments => crate::payments::open(app),
         Cmd::CloseDoc => app.cmd_new(),
@@ -453,9 +456,12 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
             dialogs::open_custom_fields(app, f);
         }
         Cmd::InsertSubproject => {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = rfd::FileDialog::new().set_title(crate::i18n::tr("Insert Project").to_string()).add_filter("Project (*.mpp; *.xml; *.neramit)", &["mpp", "xml", "neramit"]).pick_file() {
                 app.insert_subproject(&p);
             }
+            #[cfg(target_arch = "wasm32")]
+            crate::web_io::pick_file(".neramit,.mpp,.xml", false, crate::web_io::PickKind::InsertProject);
         }
         Cmd::FormatPainter => {
             if app.format_painter.is_some() {
@@ -597,6 +603,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
         Cmd::About => app.dialog = Some(Dialog::About),
         Cmd::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
         Cmd::CheckUpdates => {
+            #[cfg(not(target_arch = "wasm32"))]
             crate::update::check(ctx);
             app.dialog = Some(Dialog::Update);
         }
@@ -3101,6 +3108,7 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             }
             ui.add_space(6.0);
             if crate::dialogs::update_button(ui) {
+                #[cfg(not(target_arch = "wasm32"))]
                 crate::update::check(ui.ctx());
                 app.dialog = Some(crate::dialogs::Dialog::Update);
             }

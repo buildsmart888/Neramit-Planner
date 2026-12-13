@@ -1,6 +1,13 @@
 # Build output and release binaries belong in GitHub Releases.
 target/
 /dist/*/
+/dist/index.html
+/dist/manifest.json
+/dist/sw.js
+/dist/_headers
+/dist/_redirects
+/dist/*.wasm
+/dist/*.js
 *.tmp
 __pycache__/
 *.py[cod]

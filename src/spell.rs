@@ -2,6 +2,8 @@
 //! spell checker that comes with Windows (ISpellCheckerFactory, Windows 8 and later): English for
 //! Latin text, Thai for Thai text when Windows has a Thai dictionary.
 
+#[cfg(windows)]
+mod imp {
 use std::collections::HashMap;
 use std::ffi::c_void;
 
@@ -225,6 +227,20 @@ impl Speller {
         out
     }
 }
+} // mod imp
+
+#[cfg(windows)]
+pub use imp::Miss;
+
+#[cfg(not(windows))]
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct Miss {
+    pub start: usize,
+    pub len: usize,
+    pub word: String,
+    pub suggestions: Vec<String>,
+}
 
 /// One thing to fix: which text (task / resource, index, field) and the word.
 #[derive(Clone, Debug)]
@@ -236,8 +252,9 @@ pub struct Issue {
 }
 
 /// Every misspelt word of the project (task names and notes, resource names).
+#[cfg(windows)]
 pub fn find_all(p: &crate::model::Project) -> Result<Vec<Issue>, String> {
-    let sp = Speller::new().ok_or("Windows has no spell checker for these languages.")?;
+    let sp = imp::Speller::new().ok_or("Windows has no spell checker for these languages.")?;
     let mut out = Vec::new();
     for (i, t) in p.tasks.iter().enumerate() {
         for m in sp.check(&t.name) {
@@ -255,9 +272,14 @@ pub fn find_all(p: &crate::model::Project) -> Result<Vec<Issue>, String> {
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(not(windows))]
+pub fn find_all(_p: &crate::model::Project) -> Result<Vec<Issue>, String> {
+    Err("Spell checking is only available in the Windows Desktop edition.".into())
+}
+
+#[cfg(all(test, windows))]
 mod tests {
-    use super::*;
+    use super::imp::*;
 
     /// Windows' own spell checker (skipped where Windows has none)
     #[test]

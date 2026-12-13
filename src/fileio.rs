@@ -30,15 +30,14 @@ fn custom_values(cf: &[(u32, String)], resource: bool) -> crate::custom::Values 
     out
 }
 
-pub fn load(path: &Path) -> Result<Project, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read file: {e}"))?;
+pub fn load_bytes(name: &str, bytes: &[u8]) -> Result<Project, String> {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "xml" => load_xml_doc(&bytes),
-        "mpp" | "mpt" => crate::mpp::load_mpp(&bytes),
+        "xml" => load_xml_doc(bytes),
+        "mpp" | "mpt" => crate::mpp::load_mpp(bytes),
         _ => {
             // any native JSON project document (also those of earlier versions under another tag)
-            let f: NativeFile = serde_json::from_slice(&bytes).map_err(|e| format!("Invalid Neramit Planner file: {e}"))?;
+            let f: NativeFile = serde_json::from_slice(bytes).map_err(|e| format!("Invalid Neramit Planner file: {e}"))?;
             if f.format.is_empty() {
                 return Err("Not a Neramit Planner file".into());
             }
@@ -53,7 +52,13 @@ pub fn load(path: &Path) -> Result<Project, String> {
     }
 }
 
-pub fn save(path: &Path, p: &Project) -> Result<(), String> {
+pub fn load(path: &Path) -> Result<Project, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read file: {e}"))?;
+    load_bytes(&path.to_string_lossy(), &bytes)
+}
+
+pub fn save_bytes(name: &str, p: &Project) -> Result<Vec<u8>, String> {
+    let path = Path::new(name);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let data = match ext.as_str() {
         "mpp" | "mpt" => return Err("Neramit Planner cannot write .mpp files here. Save as .neramit or XML (*.xml) instead.".into()),
@@ -62,9 +67,15 @@ pub fn save(path: &Path, p: &Project) -> Result<(), String> {
         _ => serde_json::to_string_pretty(&NativeFile { format: "Neramit Planner".into(), version: 1, project: p.clone() })
             .map_err(|e| e.to_string())?,
     };
+    Ok(data.into_bytes())
+}
+
+pub fn save(path: &Path, p: &Project) -> Result<(), String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let data = save_bytes(&path.to_string_lossy(), p)?;
     // write atomically: temp file then rename
     let tmp = path.with_extension(format!("{ext}.tmp"));
-    std::fs::write(&tmp, data.as_bytes()).map_err(|e| format!("Cannot write file: {e}"))?;
+    std::fs::write(&tmp, &data).map_err(|e| format!("Cannot write file: {e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Cannot save file: {e}")

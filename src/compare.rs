@@ -144,14 +144,36 @@ pub fn compare(cur: &Project, prev: &Project, previous: &str) -> Comparison {
 
 /// Report > Compare Projects: pick the previous version and show the comparison.
 pub fn open_compare(app: &mut App) {
-    let Some(path) = rfd::FileDialog::new()
-        .set_title(tr("Compare Project Versions").to_string())
-        .add_filter("Project (*.mpp; *.xml; *.neramit)", &["mpp", "xml", "neramit"])
-        .pick_file()
-    else {
-        return;
-    };
-    compare_with(app, &path);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(tr("Compare Project Versions").to_string())
+            .add_filter("Project (*.mpp; *.xml; *.neramit)", &["mpp", "xml", "neramit"])
+            .pick_file()
+        else {
+            return;
+        };
+        compare_with(app, &path);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = app;
+        crate::web_io::pick_file(".neramit,.mpp,.xml", false, crate::web_io::PickKind::CompareProject);
+    }
+}
+
+#[allow(dead_code)]
+pub fn compare_with_bytes(app: &mut App, name: &str, bytes: &[u8]) {
+    match crate::fileio::load_bytes(name, bytes) {
+        Ok(mut prev) => {
+            let _ = crate::schedule::schedule(&mut prev);
+            app.comparison = Some(compare(&app.doc, &prev, name));
+            app.view = View::Report;
+            app.report = crate::reports::ReportKind::Comparison;
+            app.backstage = None;
+        }
+        Err(e) => app.show_error(e),
+    }
 }
 
 pub fn compare_with(app: &mut App, path: &std::path::Path) {
@@ -205,10 +227,19 @@ pub fn comparison_page(app: &mut App, ui: &mut Ui) {
             }
         }
         if ui.button(tr("Export to CSV...")).clicked() {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = rfd::FileDialog::new().set_file_name("comparison.csv").add_filter("CSV", &["csv"]).save_file() {
                 match std::fs::write(&p, to_csv(app, &c)) {
                     Ok(()) => app.status = crate::i18n::trf("Saved {}", &[&p.display().to_string()]),
                     Err(e) => app.show_error(format!("Cannot write the file: {e}")),
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let csv = to_csv(app, &c);
+                match crate::web_io::download_bytes("comparison.csv", "text/csv;charset=utf-8", csv.as_bytes()) {
+                    Ok(()) => app.status = crate::i18n::trf("Saved {}", &["comparison.csv"]),
+                    Err(e) => app.show_error(format!("Cannot export CSV: {e}")),
                 }
             }
         }

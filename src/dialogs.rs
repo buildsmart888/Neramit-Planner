@@ -1224,8 +1224,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 cancel = b;
             });
             if browse {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(p) = rfd::FileDialog::new().set_title(tr("Share Resources").to_string()).add_filter("Project (*.mpp; *.xml; *.neramit)", &["mpp", "xml", "neramit"]).pick_file() {
                     path = p.display().to_string();
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    app.status = tr("Shared resource pools require local filesystem access (Desktop edition).").to_string();
                 }
                 next = Some(Dialog::ShareResources(own, path, sharer_first));
             } else if ok {
@@ -1867,6 +1872,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             app.run_pending(a);
                         }
                     } else {
+                        #[cfg(not(target_arch = "wasm32"))]
                         crate::update::cancel_restart();
                     }
                 }
@@ -1880,6 +1886,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 3 => {
                     keep = false;
                     app.pending = None;
+                    #[cfg(not(target_arch = "wasm32"))]
                     crate::update::cancel_restart();
                 }
                 // no answer yet: the prompt stays (it used to vanish after one frame, so closing
@@ -2605,20 +2612,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         keep = true;
                     }
                     PalAct::ExportFieldForm => {
+                        let html = crate::field_update::export_field_form_html(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
+                        #[cfg(not(target_arch = "wasm32"))]
                         if let Some(p) = rfd::FileDialog::new()
                             .set_title(tr("Export Field Update Form (.html)").to_string())
                             .add_filter("HTML", &["html"])
                             .set_file_name("field-update-form.html")
                             .save_file()
                         {
-                            let html = crate::field_update::export_field_form_html(&app.doc, app.status_instant().date(), crate::i18n::is_thai());
                             match std::fs::write(&p, html) {
                                 Ok(_) => app.status = format!("{}: {}", tr("Export Field Update Form (.html)"), p.display()),
                                 Err(e) => app.message = Some((tr("Error").to_string(), e.to_string())),
                             }
                         }
+                        #[cfg(target_arch = "wasm32")]
+                        match crate::web_io::download_bytes("field-update-form.html", "text/html;charset=utf-8", html.as_bytes()) {
+                            Ok(()) => app.status = format!("{}: field-update-form.html", tr("Export Field Update Form (.html)")),
+                            Err(e) => app.message = Some((tr("Error").to_string(), e)),
+                        }
                     }
                     PalAct::ImportFieldUpdate => {
+                        #[cfg(not(target_arch = "wasm32"))]
                         if let Some(p) = rfd::FileDialog::new()
                             .set_title(tr("Import Field Progress Update (.json)").to_string())
                             .add_filter("JSON", &["json"])
@@ -2634,6 +2648,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 }
                                 Err(e) => app.message = Some((tr("Error").to_string(), e)),
                             }
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            crate::web_io::pick_file(".json", false, crate::web_io::PickKind::FieldImport);
                         }
                     }
                     PalAct::MonteCarlo => {
@@ -3214,6 +3232,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 app.dialog = Some(Dialog::Licenses);
             } else if check_updates {
                 keep = false;
+                #[cfg(not(target_arch = "wasm32"))]
                 crate::update::check(ctx);
                 app.dialog = Some(Dialog::Update);
             } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
@@ -3245,6 +3264,7 @@ pub fn update_button(ui: &mut egui::Ui) -> bool {
 /// The update dialog; false once it is closed. A check or download keeps running when it is
 /// closed, and the dialog opens again by itself when the download is ready. A finished check
 /// (up to date / failed) starts a new one when the dialog is opened again.
+#[cfg(not(target_arch = "wasm32"))]
 fn show_update(app: &mut App, ctx: &egui::Context) -> bool {
     use crate::update::{self, Status};
     let status = update::status();
@@ -3353,6 +3373,28 @@ fn show_update(app: &mut App, ctx: &egui::Context) -> bool {
         }
     });
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
+    open
+}
+
+#[cfg(target_arch = "wasm32")]
+fn show_update(_app: &mut App, ctx: &egui::Context) -> bool {
+    let mut open = true;
+    crate::theme::modal(egui::Id::unique("update")).show(ctx, |ui| {
+        crate::theme::dialog_spacing(ui);
+        ui.set_width(420.0);
+        ui.label(RichText::new(tr("Neramit Planner Web Edition")).strong().size(14.0));
+        ui.add_space(8.0);
+        ui.label(trf("Neramit Planner {} is running as a Web App (PWA). Refresh the browser to get the latest version.", &[env!("CARGO_PKG_VERSION")]));
+        ui.add_space(10.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(egui::Button::new(RichText::new(tr("OK")).strong()).min_size(Vec2::new(96.0, 26.0))).clicked() {
+                open = false;
+            }
+        });
+    });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
         open = false;
     }
     open

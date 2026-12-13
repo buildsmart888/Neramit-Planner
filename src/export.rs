@@ -353,10 +353,17 @@ fn excel_sheet_name(raw: &str) -> String {
 }
 
 pub fn write_xlsx(path: &Path, d: &ExportData) -> Result<(), String> {
-    xlsx(path, d).map_err(|e| format!("Cannot write the Excel workbook: {e}"))
+    let mut wb = build_xlsx(d).map_err(|e| format!("Cannot build the Excel workbook: {e}"))?;
+    wb.save(path).map_err(|e| format!("Cannot write the Excel workbook: {e}"))
 }
 
-fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
+#[allow(dead_code)]
+pub fn xlsx_bytes(d: &ExportData) -> Result<Vec<u8>, String> {
+    let mut wb = build_xlsx(d).map_err(|e| format!("Cannot build the Excel workbook: {e}"))?;
+    wb.save_to_buffer().map_err(|e| format!("Cannot serialize the Excel workbook: {e}"))
+}
+
+fn build_xlsx(d: &ExportData) -> Result<rust_xlsxwriter::Workbook, rust_xlsxwriter::XlsxError> {
     use rust_xlsxwriter::{Color, DocProperties, ExcelDateTime, Format, FormatAlign, FormatBorder, Workbook};
     let mut wb = Workbook::new();
     wb.set_properties(&DocProperties::new().set_title(d.title.clone()).set_comment("Exported by Neramit Planner"));
@@ -878,7 +885,7 @@ fn xlsx(path: &Path, d: &ExportData) -> Result<(), rust_xlsxwriter::XlsxError> {
         ws.write_string_with_format(6, 0, tr_raw("Calendar"), &bold)?;
         ws.write_string_with_format(6, 1, &d.calendar.name, &base)?;
     }
-    wb.save(path)
+    Ok(wb)
 }
 
 // ====================================================================== PDF: fonts

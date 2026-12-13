@@ -149,6 +149,7 @@ th{{background:#f9fafb}}
 
 pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut PortfolioState) -> Option<bool> {
     let mut done = None;
+    #[allow(unused_variables)]
     let status = app.status_instant().date();
     crate::theme::modal(egui::Id::unique("portfolio_dlg")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
@@ -189,6 +190,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut PortfolioState) -> Op
 
         ui.horizontal(|ui| {
             if ui.button(tr("+ Add Project Files...")).clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(files) = rfd::FileDialog::new()
                     .set_title(tr("Add Projects to Portfolio").to_string())
                     .add_filter("Project (*.neramit; *.mpp; *.xml)", &["neramit", "mpp", "xml"])
@@ -202,8 +204,13 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut PortfolioState) -> Op
                         }
                     }
                 }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::web_io::pick_file(".neramit,.mpp,.xml", true, crate::web_io::PickKind::PortfolioAdd);
+                }
             }
             if !st.rows.is_empty() && ui.button(tr("Export Portfolio HTML")).clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title(tr("Export Portfolio HTML").to_string())
                     .add_filter("HTML", &["html"])
@@ -214,6 +221,14 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut PortfolioState) -> Op
                     match std::fs::write(&p, html) {
                         Ok(_) => app.status = format!("{}: {}", tr("Export Portfolio HTML"), p.display()),
                         Err(e) => st.error = Some(e.to_string()),
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let html = export_portfolio_html(&st.rows, crate::i18n::is_thai());
+                    match crate::web_io::download_bytes("portfolio-dashboard.html", "text/html;charset=utf-8", html.as_bytes()) {
+                        Ok(()) => app.status = format!("{}: portfolio-dashboard.html", tr("Export Portfolio HTML")),
+                        Err(e) => st.error = Some(e),
                     }
                 }
             }

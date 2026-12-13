@@ -54,8 +54,15 @@ fn session_name(pid: u32) -> String {
 }
 
 /// This process's recovery file.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn session_file() -> Option<PathBuf> {
     recovery_dir().map(|d| d.join(session_name(std::process::id())))
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+pub fn session_file() -> Option<PathBuf> {
+    None
 }
 
 /// Write `entry` to `dest` through a temporary file, so a crash while writing never leaves a
@@ -75,17 +82,69 @@ pub fn write_atomic(dest: &Path, entry: &RecoveryEntry) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
+const WEB_RECOVERY_KEY: &str = "neramit_planner_autosave_v1";
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_web_recovery(entry: &RecoveryEntry) -> Result<(), String> {
+    let json = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+    crate::web_io::storage_set(WEB_RECOVERY_KEY, &json)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn clear_web_recovery() {
+    crate::web_io::storage_remove(WEB_RECOVERY_KEY);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn list_web_recovery() -> Vec<RecoveryMeta> {
+    let Some(json) = crate::web_io::storage_get(WEB_RECOVERY_KEY) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<RecoveryEntry>(&json) {
+        Ok(en) => vec![RecoveryMeta {
+            file: PathBuf::from(WEB_RECOVERY_KEY),
+            saved_at: en.saved_at,
+            original_path: en.original_path,
+            title: en.title,
+            tasks: en.project.tasks.len(),
+        }],
+        Err(_) => {
+            clear_web_recovery();
+            Vec::new()
+        }
+    }
+}
+
 pub fn load_entry(path: &Path) -> Result<RecoveryEntry, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read the recovery file: {e}"))?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("Invalid recovery file: {e}"))
+    #[cfg(target_arch = "wasm32")]
+    {
+        let key = path.to_string_lossy();
+        let json = crate::web_io::storage_get(&key).ok_or_else(|| "Recovery data not found in browser storage.".to_string())?;
+        return serde_json::from_str(&json).map_err(|e| format!("Invalid recovery data: {e}"));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let bytes = std::fs::read(path).map_err(|e| format!("Cannot read the recovery file: {e}"))?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("Invalid recovery file: {e}"))
+    }
 }
 
 pub fn remove_file(path: &Path) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web_io::storage_remove(&path.to_string_lossy());
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = std::fs::remove_file(path);
 }
 
 /// Last-modified time of a file on disk (for noticing changes made by other programs).
 pub fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 

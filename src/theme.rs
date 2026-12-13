@@ -229,9 +229,16 @@ pub fn available_fonts() -> &'static [String] {
     static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| {
         let default = crate::format::DEFAULT_FONT;
-        std::iter::once(default.to_string())
-            .chain(crate::sysfonts::families().iter().map(|f| f.name.clone()).filter(|n| !n.eq_ignore_ascii_case(default)))
-            .collect()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::iter::once(default.to_string())
+                .chain(crate::sysfonts::families().iter().map(|f| f.name.clone()).filter(|n| !n.eq_ignore_ascii_case(default)))
+                .collect()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            vec![default.to_string()]
+        }
     })
 }
 
@@ -265,6 +272,7 @@ type FaceFile = (std::path::PathBuf, u32);
 
 /// The files of a family (regular, bold): the hand-listed files for the fonts in `SYSTEM_FONTS`,
 /// else the installed family the font scan found under that name.
+#[cfg(not(target_arch = "wasm32"))]
 fn family_files(name: &str) -> Option<(FaceFile, Option<FaceFile>)> {
     if let Some(sf) = SYSTEM_FONTS.iter().find(|f| f.name.eq_ignore_ascii_case(name)) {
         if let Some(reg) = font_file(sf.file) {
@@ -273,6 +281,11 @@ fn family_files(name: &str) -> Option<(FaceFile, Option<FaceFile>)> {
     }
     let f = crate::sysfonts::find(name)?;
     Some(((f.regular.path.clone(), f.regular.index), f.bold.as_ref().map(|b| (b.path.clone(), b.index))))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn family_files(_name: &str) -> Option<(FaceFile, Option<FaceFile>)> {
+    None
 }
 
 /// Make `name` usable as a font family (regular + " Bold"), reading it from the PC's fonts.
@@ -641,6 +654,11 @@ pub fn install_fonts(ctx: &egui::Context) {
     bold.extend(defaults.iter().cloned());
     fonts.families.insert(FontFamily::Proportional, regular);
     fonts.families.insert(FontFamily::Name(BOLD.into()), bold);
+    let mut mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if !mono.iter().any(|f| f == "noto_thai") {
+        mono.push("noto_thai".to_string());
+    }
+    fonts.families.insert(FontFamily::Monospace, mono);
     ctx.set_fonts(fonts);
 
     ctx.all_styles_mut(|s| {

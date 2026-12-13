@@ -2,6 +2,7 @@
 //! Neramit Planner — offline desktop project scheduling with a Gantt chart.
 //! Neramit Planner Made by BiGByte Studio.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod aiconnect;
 mod app;
 mod dialogs;
@@ -13,6 +14,7 @@ mod gantt;
 mod i18n;
 mod export;
 mod locale;
+#[cfg(not(target_arch = "wasm32"))]
 mod mcp;
 mod grid;
 mod model;
@@ -35,12 +37,16 @@ mod extlinks;
 mod field_ids;
 mod drawing;
 mod spell;
+#[cfg(not(target_arch = "wasm32"))]
 mod qa;
 mod ribbon;
 mod schedule;
+#[cfg(not(target_arch = "wasm32"))]
 mod setup;
+#[cfg(not(target_arch = "wasm32"))]
 mod update;
 mod taskinfo;
+#[cfg(not(target_arch = "wasm32"))]
 mod sysfonts;
 mod thai;
 mod thai_holidays;
@@ -64,19 +70,24 @@ mod alerts;
 mod bench_tests;
 mod dashboard;
 mod util;
+#[cfg(target_arch = "wasm32")]
+mod web_io;
 
 use crate::i18n::{tr, trf};
 use app::{App, View};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use ribbon::Cmd;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn app_icon() -> egui::IconData {
     let rgba: &[u8] = include_bytes!("../assets/icon-64.rgba");
     egui::IconData { rgba: rgba.to_vec(), width: 64, height: 64 }
 }
 
 /// `NeramitPlanner --convert <input> <output>`: convert between .neramit / .xml / .csv without opening the UI.
+#[cfg(not(target_arch = "wasm32"))]
 fn convert(args: &[std::ffi::OsString]) -> i32 {
     let (Some(input), Some(output)) = (args.get(2), args.get(3)) else {
         eprintln!("usage: NeramitPlanner --convert <input.neramit|input.mpp|input.xml> <output.neramit|output.xml|output.csv>");
@@ -110,6 +121,7 @@ fn convert(args: &[std::ffi::OsString]) -> i32 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if args.get(1).map(|a| a == "--finish-portable-update").unwrap_or(false) {
@@ -284,6 +296,47 @@ Neramit Planner needs a graphics driver with OpenGL 2.0 or newer.               
     result
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+
+    console_error_panic_hook::set_once();
+
+    let web_options = eframe::WebOptions::default();
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .expect("No window")
+            .document()
+            .expect("No document");
+        let canvas = document
+            .get_element_by_id("neramit_canvas")
+            .expect("Failed to find #neramit_canvas")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("#neramit_canvas is not a <canvas>");
+
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(|cc| Ok(Box::new(App::new(cc, None)))),
+            )
+            .await;
+
+        if let Some(loading) = document.get_element_by_id("loading_screen") {
+            match start_result {
+                Ok(_) => {
+                    loading.remove();
+                }
+                Err(e) => {
+                    loading.set_inner_html(&format!(
+                        "<p style='color:#dc2626;font-family:sans-serif;padding:24px;'>Failed to start Neramit Planner Web: {e:?}</p>"
+                    ));
+                }
+            }
+        }
+    });
+}
+
 impl eframe::App for App {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         app_frame(self, root_ui);
@@ -327,6 +380,7 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("title"), std::sync::Arc::new(TitleCacheHolder(title))));
         }
         // NERAMIT_CLOSE_LOG=<file>: one line per frame about the pointer and closing (diagnostics)
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(log) = std::env::var_os("NERAMIT_CLOSE_LOG") {
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
@@ -347,9 +401,12 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
             finish_exit(this, ctx);
         }
         // an update download finished while its dialog was hidden
+        #[cfg(not(target_arch = "wasm32"))]
         if this.dialog.is_none() && this.message.is_none() && update::take_notify() {
             this.dialog = Some(dialogs::Dialog::Update);
         }
+        #[cfg(target_arch = "wasm32")]
+        this.poll_web_picked_files(ctx);
         this.handle_dropped_files(ctx);
         // auto-save recovery copy + notice when the open file is changed by another program
         this.maintenance_tick();
@@ -404,13 +461,16 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
         }
 
         dialogs::show(this, ctx);
+        #[cfg(not(target_arch = "wasm32"))]
         ribbon::window_controls(this, ctx, &mut cmds);
+        #[cfg(not(target_arch = "wasm32"))]
         ribbon::resize_borders(ctx);
 
         for c in cmds {
             ribbon::run(this, ctx, c);
         }
         picture::tick(this, ctx);
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some((path, frames)) = this.qa_screenshot.as_mut() {
             *frames += 1;
             ctx.request_repaint();
@@ -650,6 +710,7 @@ fn status_legend_bar(this: &mut App, ui: &mut egui::Ui) {
 }
 
 fn finish_exit(app: &mut App, ctx: &egui::Context) {
+    #[cfg(not(target_arch = "wasm32"))]
     match update::on_exit() {
         Ok(()) => {
             // a clean exit: the auto-saved copy is not needed any more
@@ -661,6 +722,12 @@ fn finish_exit(app: &mut App, ctx: &egui::Context) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             app.message = Some((tr("Neramit Planner Updates").into(), e));
         }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        app.clear_recovery();
+        app.confirm_close_ok = false;
+        let _ = ctx;
     }
 }
 

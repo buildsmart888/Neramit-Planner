@@ -1266,6 +1266,7 @@ pub struct OptionsState {
 pub fn open_options(app: &mut App, page: u8) {
     app.commit_edit();
     // the AI assistants may have been installed or changed since the page was last shown
+    #[cfg(not(target_arch = "wasm32"))]
     crate::aiconnect::refresh();
     app.backstage = None;
     let o = &app.doc.options;
@@ -1382,13 +1383,20 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                             ui.end_row();
                         });
                         section(ui, "File types");
-                        if crate::setup::install_location().is_none() {
-                            ui.label(RichText::new(tr("Install Neramit Planner with Setup to open files with a double-click.")).color(theme::TEXT_DIM));
-                        } else if crate::setup::is_mpp_default() {
-                            ui.label(tr(".mpp and .mpt files open with Neramit Planner."));
-                        } else if ui.button(tr("Open .mpp and .mpt files with Neramit Planner")).clicked() && !crate::setup::set_mpp_default() {
-                            // the user picked another program in Windows: only Windows' own dialog may change that
-                            crate::setup::choose_mpp_default();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            if crate::setup::install_location().is_none() {
+                                ui.label(RichText::new(tr("Install Neramit Planner with Setup to open files with a double-click.")).color(theme::TEXT_DIM));
+                            } else if crate::setup::is_mpp_default() {
+                                ui.label(tr(".mpp and .mpt files open with Neramit Planner."));
+                            } else if ui.button(tr("Open .mpp and .mpt files with Neramit Planner")).clicked() && !crate::setup::set_mpp_default() {
+                                // the user picked another program in Windows: only Windows' own dialog may change that
+                                crate::setup::choose_mpp_default();
+                            }
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            ui.label(RichText::new(tr("Use File > Open or drag and drop .neramit, .mpp, .xml, or .xlsx files onto the browser window.")).color(theme::TEXT_DIM));
                         }
                     }
                     1 => {
@@ -1537,47 +1545,54 @@ pub fn show_options(app: &mut App, ctx: &egui::Context, mut st: OptionsState) ->
                         ui.label(RichText::new(tr("Day and month names follow the display language; the date order follows the Windows regional settings (Display > Calendar Type).")).color(theme::TEXT_DIM));
                     }
                     11 => {
-                        use crate::aiconnect::{Assistant, State};
-                        ui.label(RichText::new(tr("Let AI assistants such as Antigravity, Claude and Codex open, read and change your projects.")).size(13.0));
-                        section(ui, "Assistants on this PC");
-                        let states = crate::aiconnect::states();
-                        let busy = crate::aiconnect::busy();
-                        egui::Grid::new("opt_ai").num_columns(3).spacing([24.0, 10.0]).min_col_width(120.0).show(ui, |ui| {
-                            for (a, s) in Assistant::ALL.into_iter().zip(states) {
-                                ui.label(RichText::new(a.name()).strong());
-                                let (text, color, button) = match s {
-                                    State::Missing => (tr("Not installed"), theme::TEXT_DIM, None),
-                                    State::On => (tr("Connected"), theme::GREEN, Some((tr("Disconnect"), false))),
-                                    State::Off => (tr("Not connected"), theme::TEXT, Some((tr("Connect"), true))),
-                                };
-                                ui.label(RichText::new(text).color(color));
-                                match button {
-                                    Some((label, on)) => {
-                                        if ui.add_enabled(!busy, egui::Button::new(label).min_size(Vec2::new(110.0, 0.0))).clicked() {
-                                            let c = ui.ctx().clone();
-                                            crate::aiconnect::set_in_background(a, on, move || c.request_repaint());
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            use crate::aiconnect::{Assistant, State};
+                            ui.label(RichText::new(tr("Let AI assistants such as Antigravity, Claude and Codex open, read and change your projects.")).size(13.0));
+                            section(ui, "Assistants on this PC");
+                            let states = crate::aiconnect::states();
+                            let busy = crate::aiconnect::busy();
+                            egui::Grid::new("opt_ai").num_columns(3).spacing([24.0, 10.0]).min_col_width(120.0).show(ui, |ui| {
+                                for (a, s) in Assistant::ALL.into_iter().zip(states) {
+                                    ui.label(RichText::new(a.name()).strong());
+                                    let (text, color, button) = match s {
+                                        State::Missing => (tr("Not installed"), theme::TEXT_DIM, None),
+                                        State::On => (tr("Connected"), theme::GREEN, Some((tr("Disconnect"), false))),
+                                        State::Off => (tr("Not connected"), theme::TEXT, Some((tr("Connect"), true))),
+                                    };
+                                    ui.label(RichText::new(text).color(color));
+                                    match button {
+                                        Some((label, on)) => {
+                                            if ui.add_enabled(!busy, egui::Button::new(label).min_size(Vec2::new(110.0, 0.0))).clicked() {
+                                                let c = ui.ctx().clone();
+                                                crate::aiconnect::set_in_background(a, on, move || c.request_repaint());
+                                            }
+                                        }
+                                        None => {
+                                            ui.label("");
                                         }
                                     }
-                                    None => {
-                                        ui.label("");
-                                    }
+                                    ui.end_row();
                                 }
-                                ui.end_row();
-                            }
-                        });
-                        ui.add_space(4.0);
-                        if busy {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(tr("Working..."));
                             });
-                        } else if let Some((a, on, ok)) = crate::aiconnect::last_result() {
-                            let (msg, color) = match (on, ok) {
-                                (true, true) => (crate::i18n::trf("Connected. Restart {} to use Neramit Planner there.", &[a.name()]), theme::GREEN),
-                                (false, true) => (crate::i18n::trf("Disconnected. Restart {} to finish.", &[a.name()]), theme::TEXT),
-                                (_, false) => (crate::i18n::trf("{} could not be changed. Check that it is installed for this Windows user.", &[a.name()]), Color32::from_rgb(0xC0, 0x39, 0x2B)),
-                            };
-                            ui.label(RichText::new(msg).color(color));
+                            ui.add_space(4.0);
+                            if busy {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(tr("Working..."));
+                                });
+                            } else if let Some((a, on, ok)) = crate::aiconnect::last_result() {
+                                let (msg, color) = match (on, ok) {
+                                    (true, true) => (crate::i18n::trf("Connected. Restart {} to use Neramit Planner there.", &[a.name()]), theme::GREEN),
+                                    (false, true) => (crate::i18n::trf("Disconnected. Restart {} to finish.", &[a.name()]), theme::TEXT),
+                                    (_, false) => (crate::i18n::trf("{} could not be changed. Check that it is installed for this Windows user.", &[a.name()]), Color32::from_rgb(0xC0, 0x39, 0x2B)),
+                                };
+                                ui.label(RichText::new(msg).color(color));
+                            }
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            ui.label(RichText::new(tr("Local MCP AI assistant integration is available in the Windows Desktop edition.")).color(theme::TEXT_DIM));
                         }
                         section(ui, "How it works");
                         for line in [

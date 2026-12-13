@@ -3,9 +3,11 @@
 //! 5000-task project take a few MB instead of ~90 MB.
 
 use crate::model::Project;
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
 /// Projects smaller than this stay as they are (packing them saves little).
+#[cfg(not(target_arch = "wasm32"))]
 const PACK_FROM_TASKS: usize = 300;
 
 /// A packed project, with what its JSON leaves out.
@@ -18,6 +20,7 @@ struct Packed {
 
 impl Packed {
     /// None when the project does not come back the same from its JSON (it then stays unpacked).
+    #[allow(dead_code)]
     fn new(p: &Project) -> Option<Packed> {
         let json = serde_json::to_vec(p).ok()?;
         // (a value JSON cannot hold, e.g. NaN, would not read back)
@@ -48,29 +51,38 @@ impl Packed {
 struct Step {
     live: Option<Box<Project>>,
     packed: Option<Packed>,
+    #[cfg(not(target_arch = "wasm32"))]
     job: Option<JoinHandle<Option<Packed>>>,
 }
 
 impl Step {
     fn pack_later(&mut self) {
-        if self.job.is_some() || self.packed.is_some() {
-            return;
-        }
-        if let Some(p) = self.live.as_deref().filter(|p| p.tasks.len() >= PACK_FROM_TASKS) {
-            let copy = p.clone();
-            self.job = std::thread::Builder::new().name("undo-pack".into()).spawn(move || Packed::new(&copy)).ok();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.job.is_some() || self.packed.is_some() {
+                return;
+            }
+            if let Some(p) = self.live.as_deref().filter(|p| p.tasks.len() >= PACK_FROM_TASKS) {
+                let copy = p.clone();
+                self.job = std::thread::Builder::new().name("undo-pack".into()).spawn(move || Packed::new(&copy)).ok();
+            }
         }
     }
 
     /// Takes a finished packed copy (waits for it when `wait`) and lets the project go.
     fn settle(&mut self, wait: bool) {
-        if !self.job.as_ref().is_some_and(|h| wait || h.is_finished()) {
-            return;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.job.as_ref().is_some_and(|h| wait || h.is_finished()) {
+                return;
+            }
+            if let Some(Ok(Some(pk))) = self.job.take().map(|h| h.join()) {
+                self.packed = Some(pk);
+                self.live = None;
+            }
         }
-        if let Some(Ok(Some(pk))) = self.job.take().map(|h| h.join()) {
-            self.packed = Some(pk);
-            self.live = None;
-        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = wait;
     }
 
     fn into_project(mut self) -> Option<Project> {
@@ -94,7 +106,12 @@ impl UndoStack {
         if let Some(top) = self.steps.last_mut() {
             top.pack_later();
         }
-        self.steps.push(Step { live: Some(Box::new(p)), packed: None, job: None });
+        self.steps.push(Step {
+            live: Some(Box::new(p)),
+            packed: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            job: None,
+        });
         self.tick();
     }
 

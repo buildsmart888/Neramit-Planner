@@ -589,21 +589,41 @@ pub struct BoqState {
 pub fn open(app: &mut crate::app::App, path: &Path) {
     match read_file(path) {
         Ok(sheets) => {
-            let best = (0..sheets.len()).max_by_key(|&k| detect(&sheets[k].rows).map(|c| items(&sheets[k].rows, &c).len()).unwrap_or(0)).unwrap_or(0);
-            let cols = detect(&sheets[best].rows).unwrap_or_default();
-            let error = (cols.desc.is_none()).then(|| crate::i18n::tr("No BOQ header was found: choose the columns below.").to_string());
-            app.dialog = Some(crate::dialogs::Dialog::Boq(BoqState {
-                file: path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
-                sheets,
-                sheet: best,
-                cols,
-                days: 1,
-                chain: false,
-                error,
-            }));
+            let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            open_sheets(app, file, sheets);
         }
         Err(e) => app.show_error(e),
     }
+}
+
+/// Open BOQ import dialog directly from raw file bytes (used on WebAssembly).
+#[allow(dead_code)]
+pub fn open_bytes(app: &mut crate::app::App, name: &str, bytes: &[u8]) {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let res = if ext == "csv" {
+        Ok(vec![Sheet { name: "CSV".into(), rows: read_csv(bytes) }])
+    } else {
+        read_xlsx(bytes)
+    };
+    match res {
+        Ok(sheets) => open_sheets(app, name.to_string(), sheets),
+        Err(e) => app.show_error(e),
+    }
+}
+
+fn open_sheets(app: &mut crate::app::App, file: String, sheets: Vec<Sheet>) {
+    let best = (0..sheets.len()).max_by_key(|&k| detect(&sheets[k].rows).map(|c| items(&sheets[k].rows, &c).len()).unwrap_or(0)).unwrap_or(0);
+    let cols = detect(&sheets[best].rows).unwrap_or_default();
+    let error = (cols.desc.is_none()).then(|| crate::i18n::tr("No BOQ header was found: choose the columns below.").to_string());
+    app.dialog = Some(crate::dialogs::Dialog::Boq(BoqState {
+        file,
+        sheets,
+        sheet: best,
+        cols,
+        days: 1,
+        chain: false,
+        error,
+    }));
 }
 
 fn col_name(k: usize) -> String {

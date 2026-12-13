@@ -86,9 +86,17 @@ fn finish(app: &mut App, img: &egui::ColorImage, ppp: f32) {
             if t.trim().is_empty() { "Neramit Planner".to_string() } else { t }
         };
         let name = format!("{stem} {}.png", chrono::Local::now().format("%Y-%m-%d"));
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = rfd::FileDialog::new().set_title(tr("Save Picture")).set_file_name(name).add_filter("PNG", &["png"]).save_file() {
             app.status = match std::fs::write(&p, png) {
                 Ok(()) => crate::i18n::trf("Picture saved: {}", &[&p.display().to_string()]),
+                Err(e) => format!("{}: {e}", tr("Cannot save the picture")),
+            };
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.status = match crate::web_io::download_bytes(&name, "image/png", &png) {
+                Ok(()) => crate::i18n::trf("Picture saved: {}", &[&name]),
                 Err(e) => format!("{}: {e}", tr("Cannot save the picture")),
             };
         }

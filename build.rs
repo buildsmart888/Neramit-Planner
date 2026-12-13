@@ -3,8 +3,10 @@
 // Also embeds the application icon, version information and manifest (asInvoker, Windows 10+)
 // into NeramitPlanner.exe.
 fn main() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("libs");
-    println!("cargo:rustc-link-search=native={}", dir.display());
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("libs");
+        println!("cargo:rustc-link-search=native={}", dir.display());
+    }
     println!("cargo:rerun-if-changed=libs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=assets/app.manifest");

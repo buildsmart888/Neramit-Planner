@@ -10,6 +10,11 @@ use eframe::egui;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub type AppInstant = std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub type AppInstant = web_time::Instant;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum View {
     Gantt,
@@ -944,8 +949,8 @@ pub struct App {
     pub external_change: Option<std::time::SystemTime>,
     /// a change the user chose to ignore
     pub external_change_dismissed: Option<std::time::SystemTime>,
-    pub last_watch_check: std::time::Instant,
-    pub last_autosave: std::time::Instant,
+    pub last_watch_check: AppInstant,
+    pub last_autosave: AppInstant,
     /// (checkpoint frame, undo steps, redo steps) when the recovery copy was written
     pub autosave_sig: Option<(Option<u64>, usize, usize)>,
     /// a recovery copy is being written in the background
@@ -970,8 +975,16 @@ impl App {
         }
         // copies auto-saved by a session that closed unexpectedly: offer them back
         if !NO_PERSIST.load(std::sync::atomic::Ordering::Relaxed) && app.dialog.is_none() {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(dir) = crate::recovery::recovery_dir() {
                 let found = crate::recovery::list_orphaned(&dir, std::process::id());
+                if !found.is_empty() {
+                    app.dialog = Some(Dialog::Recovery(found));
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let found = crate::recovery::list_web_recovery();
                 if !found.is_empty() {
                     app.dialog = Some(Dialog::Recovery(found));
                 }
@@ -984,6 +997,7 @@ impl App {
     pub fn with_ctx(ctx: &egui::Context, open: Option<PathBuf>) -> Self {
         crate::theme::install_fonts(ctx);
         // list the PC's fonts for the Font box while the window opens
+        #[cfg(not(target_arch = "wasm32"))]
         crate::sysfonts::warm_up();
         // Ctrl +/- zoom the timescale (as in MPP), not the whole UI
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -1106,8 +1120,8 @@ impl App {
             disk_mtime: None,
             external_change: None,
             external_change_dismissed: None,
-            last_watch_check: std::time::Instant::now(),
-            last_autosave: std::time::Instant::now(),
+            last_watch_check: AppInstant::now(),
+            last_autosave: AppInstant::now(),
             autosave_sig: None,
             autosave_busy: Default::default(),
             lookahead_weeks: 2,
@@ -4475,9 +4489,10 @@ impl App {
     /// auto-save recovery copy in the background while there are unsaved changes.
     pub fn maintenance_tick(&mut self) {
         use std::sync::atomic::Ordering;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        #[cfg(not(target_arch = "wasm32"))]
         if self.last_watch_check.elapsed() >= Duration::from_secs(2) {
-            self.last_watch_check = Instant::now();
+            self.last_watch_check = AppInstant::now();
             if let (Some(p), Some(known)) = (self.path.as_ref(), self.disk_mtime) {
                 if let Some(mt) = crate::recovery::file_mtime(p) {
                     if mt != known && Some(mt) != self.external_change_dismissed {
@@ -4489,37 +4504,51 @@ impl App {
         if NO_PERSIST.load(Ordering::Relaxed) || !self.dirty || self.settings.autosave_minutes == 0 {
             return;
         }
-        if self.last_autosave.elapsed() < Duration::from_secs(self.settings.autosave_minutes as u64 * 60) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let interval_secs = self.settings.autosave_minutes as u64 * 60;
+        #[cfg(target_arch = "wasm32")]
+        let interval_secs = (self.settings.autosave_minutes as u64 * 60).min(30);
+        if self.last_autosave.elapsed() < Duration::from_secs(interval_secs) {
             return;
         }
         let sig = (self.cp_frame, self.undo.len(), self.redo.len());
         if self.autosave_sig == Some(sig) {
             // nothing changed since the last copy
-            self.last_autosave = Instant::now();
+            self.last_autosave = AppInstant::now();
             return;
         }
-        let Some(dest) = crate::recovery::session_file() else { return };
-        if self.autosave_busy.swap(true, Ordering::AcqRel) {
-            return;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(dest) = crate::recovery::session_file() else { return };
+            if self.autosave_busy.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            self.commit_edit();
+            let entry = crate::recovery::RecoveryEntry::new(self.doc.clone(), self.path.as_deref(), self.doc_name());
+            let busy = self.autosave_busy.clone();
+            std::thread::spawn(move || {
+                let _ = crate::recovery::write_atomic(&dest, &entry);
+                busy.store(false, Ordering::Release);
+            });
         }
-        self.commit_edit();
-        let entry = crate::recovery::RecoveryEntry::new(self.doc.clone(), self.path.as_deref(), self.doc_name());
-        let busy = self.autosave_busy.clone();
-        std::thread::spawn(move || {
-            let _ = crate::recovery::write_atomic(&dest, &entry);
-            busy.store(false, Ordering::Release);
-        });
-        self.last_autosave = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.commit_edit();
+            let entry = crate::recovery::RecoveryEntry::new(self.doc.clone(), self.path.as_deref(), self.doc_name());
+            let _ = crate::recovery::save_web_recovery(&entry);
+        }
+        self.last_autosave = AppInstant::now();
         self.autosave_sig = Some(sig);
     }
 
     /// The project was saved, closed or replaced: its auto-saved copy goes.
     pub fn clear_recovery(&mut self) {
         self.autosave_sig = None;
-        self.last_autosave = std::time::Instant::now();
+        self.last_autosave = AppInstant::now();
         if NO_PERSIST.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(f) = crate::recovery::session_file() {
             if f.exists() {
                 // wait for a copy being written right now, so it does not come back
@@ -4532,6 +4561,8 @@ impl App {
                 crate::recovery::remove_file(&f);
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        crate::recovery::clear_web_recovery();
     }
 
     /// Remember the open file's modified time (after Open / Save), clearing any change notice.
@@ -4591,10 +4622,11 @@ impl App {
         match action {
             PendingAction::New => self.new_doc(),
             PendingAction::Open => {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("Open")
-                    .add_filter("All Projects", &["neramit", "mpp", "mpt", "xml"])
-                    .add_filter("Neramit Planner (*.neramit)", &["neramit"])
+                    .add_filter("All Projects", &["neramit", "npp", "mpp", "mpt", "xml"])
+                    .add_filter("Neramit Planner (*.neramit;*.npp)", &["neramit", "npp"])
                     .add_filter("XML Format (*.xml)", &["xml"])
                     .add_filter("MPP (*.mpp;*.mpt)", &["mpp", "mpt"])
                     .add_filter("All Files", &["*"])
@@ -4602,6 +4634,8 @@ impl App {
                 {
                     self.open_path(p);
                 }
+                #[cfg(target_arch = "wasm32")]
+                crate::web_io::pick_file(".neramit,.npp,.mpp,.mpt,.xml", false, crate::web_io::PickKind::OpenProject);
             }
             PendingAction::OpenPath(p) => self.open_path(p),
             PendingAction::Exit => {
@@ -4656,6 +4690,34 @@ impl App {
         self.backstage = None;
     }
 
+    /// Open a project directly from raw bytes (used by WebAssembly file picker, drag-and-drop, and built-in template).
+    #[allow(dead_code)]
+    pub fn open_bytes(&mut self, name: &str, bytes: &[u8]) {
+        match fileio::load_bytes(name, bytes) {
+            Ok(doc) => {
+                let p = PathBuf::from(name);
+                self.doc = doc;
+                self.mpp_source = if is_mpp(&p) { Some((p.clone(), bytes.to_vec())) } else { None };
+                self.recalc();
+                self.path = Some(p.clone());
+                self.dirty = false;
+                self.clear_recovery();
+                self.note_disk_state();
+                self.undo.clear();
+                self.redo.clear();
+                self.reset_view();
+                if let Some(first) = self.doc.tasks.iter().map(|t| t.start).min() {
+                    self.scroll_x = (((first - self.gantt_origin()).num_days() as f32) - 2.0).max(0.0) * self.px_per_day;
+                }
+                self.pending_view = self.doc.saved_view.take();
+                self.pending_view_fonts_loaded = false;
+                self.id_w = crate::grid::ID_W;
+                self.status = crate::i18n::trf("Opened {}", &[name]);
+            }
+            Err(e) => self.show_error(e),
+        }
+    }
+
     pub fn open_path(&mut self, p: PathBuf) {
         match fileio::load(&p) {
             Ok(doc) => {
@@ -4703,6 +4765,11 @@ impl App {
 
     pub fn cmd_save(&mut self) -> bool {
         self.commit_edit();
+        #[cfg(target_arch = "wasm32")]
+        {
+            return self.cmd_save_as();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         match self.path.clone() {
             // the original .mpp is never overwritten: Save offers a new .mpp next to it (or .xml / .neramit)
             Some(p) if is_mpp(&p) => {
@@ -4722,38 +4789,61 @@ impl App {
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| if self.doc.title.is_empty() { "Project1".into() } else { self.doc.title.clone() });
-        // a project opened from .mpp is saved as a new .mpp by default (the opened file is kept)
-        let from_mpp = self.path.as_ref().is_some_and(|p| is_mpp(p));
-        let dialog = rfd::FileDialog::new().set_title("Save As");
-        let dialog = if from_mpp {
-            dialog
-                .set_file_name(format!("{default_name} (edited).mpp"))
-                .add_filter("Project (*.mpp)", &["mpp"])
-                .add_filter("XML Format (*.xml)", &["xml"])
-                .add_filter("Neramit Planner (*.neramit)", &["neramit"])
-        } else {
-            dialog
-                .set_file_name(format!("{default_name}.neramit"))
-                .add_filter("Neramit Planner (*.neramit)", &["neramit"])
-                .add_filter("Project (*.mpp)", &["mpp"])
-                .add_filter("XML Format (*.xml)", &["xml"])
-        };
-        let picked = dialog
-            .add_filter("Excel Workbook (*.xlsx)", &["xlsx"])
-            .add_filter("PDF Files (*.pdf)", &["pdf"])
-            .add_filter("CSV (Comma delimited) (*.csv)", &["csv"])
-            .save_file();
-        match picked {
-            Some(p) => {
-                let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                if matches!(ext.as_str(), "csv" | "pdf" | "xlsx") {
-                    // exports: keep the current document path
-                    self.export_to(&p);
-                    return false;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let filename = format!("{default_name}.neramit");
+            return match fileio::save_bytes(&filename, &self.doc)
+                .and_then(|bytes| crate::web_io::download_bytes(&filename, "application/json;charset=utf-8", &bytes))
+            {
+                Ok(()) => {
+                    self.path = Some(PathBuf::from(&filename));
+                    self.dirty = false;
+                    self.clear_recovery();
+                    self.status = crate::i18n::trf("Saved {}", &[&filename]);
+                    self.backstage = None;
+                    true
                 }
-                self.save_to(p)
+                Err(e) => {
+                    self.show_error(e);
+                    false
+                }
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // a project opened from .mpp is saved as a new .mpp by default (the opened file is kept)
+            let from_mpp = self.path.as_ref().is_some_and(|p| is_mpp(p));
+            let dialog = rfd::FileDialog::new().set_title("Save As");
+            let dialog = if from_mpp {
+                dialog
+                    .set_file_name(format!("{default_name} (edited).mpp"))
+                    .add_filter("Project (*.mpp)", &["mpp"])
+                    .add_filter("XML Format (*.xml)", &["xml"])
+                    .add_filter("Neramit Planner (*.neramit)", &["neramit"])
+            } else {
+                dialog
+                    .set_file_name(format!("{default_name}.neramit"))
+                    .add_filter("Neramit Planner (*.neramit)", &["neramit"])
+                    .add_filter("Project (*.mpp)", &["mpp"])
+                    .add_filter("XML Format (*.xml)", &["xml"])
+            };
+            let picked = dialog
+                .add_filter("Excel Workbook (*.xlsx)", &["xlsx"])
+                .add_filter("PDF Files (*.pdf)", &["pdf"])
+                .add_filter("CSV (Comma delimited) (*.csv)", &["csv"])
+                .save_file();
+            match picked {
+                Some(p) => {
+                    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                    if matches!(ext.as_str(), "csv" | "pdf" | "xlsx") {
+                        // exports: keep the current document path
+                        self.export_to(&p);
+                        return false;
+                    }
+                    self.save_to(p)
+                }
+                None => false,
             }
-            None => false,
         }
     }
 
@@ -4807,11 +4897,31 @@ impl App {
             "xml" => ("XML Format (*.xml)", "xml"),
             "pdf" => ("PDF Files (*.pdf)", "pdf"),
             "xlsx" => ("Excel Workbook (*.xlsx)", "xlsx"),
+            "npp" => ("Neramit Planner (*.npp)", "npp"),
+            "neramit" => ("Neramit Planner (*.neramit)", "neramit"),
             _ => ("CSV (Comma delimited) (*.csv)", "csv"),
         };
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = rfd::FileDialog::new().set_title("Export").set_file_name(format!("{stem}.{filter}")).add_filter(label, &[filter]).save_file() {
             self.export_to(&p);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = label;
+            let filename = format!("{stem}.{filter}");
+            let res: Result<(Vec<u8>, &str), String> = match filter {
+                "pdf" => Ok((crate::export::pdf_bytes(&self.export_data(true)), "application/pdf")),
+                "xlsx" => crate::export::xlsx_bytes(&self.export_data(false))
+                    .map(|b| (b, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+                "xml" => fileio::save_bytes(&filename, &self.doc).map(|b| (b, "application/xml;charset=utf-8")),
+                "csv" => fileio::save_bytes(&filename, &self.doc).map(|b| (b, "text/csv;charset=utf-8")),
+                _ => fileio::save_bytes(&filename, &self.doc).map(|b| (b, "application/json;charset=utf-8")),
+            };
+            match res.and_then(|(bytes, mime)| crate::web_io::download_bytes(&filename, mime, &bytes)) {
+                Ok(()) => self.status = crate::i18n::trf("Exported {}", &[&filename]),
+                Err(e) => self.show_error(e),
+            }
         }
     }
 
@@ -4820,9 +4930,11 @@ impl App {
         self.commit_edit();
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
         let tag = kind.label().replace(['/', '\\', ' '], "-");
+        let filename = format!("{stem}-{tag}.pdf");
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = rfd::FileDialog::new()
             .set_title("Export Report PDF")
-            .set_file_name(format!("{stem}-{tag}.pdf"))
+            .set_file_name(&filename)
             .add_filter("PDF Files (*.pdf)", &["pdf"])
             .save_file()
         {
@@ -4834,15 +4946,25 @@ impl App {
                 Err(e) => self.show_error(e),
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let bytes = crate::export::report_pdf_bytes(self, kind);
+            match crate::web_io::download_bytes(&filename, "application/pdf", &bytes) {
+                Ok(()) => self.status = crate::i18n::trf("Exported {}", &[&filename]),
+                Err(e) => self.show_error(e),
+            }
+        }
     }
 
     /// Export a single-file interactive HTML Executive Dashboard (for sharing via LINE / Email).
     pub fn cmd_export_html_dashboard(&mut self) {
         self.commit_edit();
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
+        let filename = format!("{stem}-dashboard.html");
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = rfd::FileDialog::new()
             .set_title("Export HTML Dashboard")
-            .set_file_name(format!("{stem}-dashboard.html"))
+            .set_file_name(&filename)
             .add_filter("HTML Dashboard (*.html)", &["html"])
             .save_file()
         {
@@ -4851,6 +4973,14 @@ impl App {
                     self.status = crate::i18n::trf("Exported {}", &[&p.display().to_string()]);
                     let _ = std::process::Command::new("explorer").arg(&p).spawn();
                 }
+                Err(e) => self.show_error(e),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let html = crate::dashboard::build_html(self);
+            match crate::web_io::download_bytes(&filename, "text/html;charset=utf-8", html.as_bytes()) {
+                Ok(()) => self.status = crate::i18n::trf("Exported {}", &[&filename]),
                 Err(e) => self.show_error(e),
             }
         }
@@ -4943,24 +5073,41 @@ impl App {
     pub fn cmd_print(&mut self) {
         self.commit_edit();
         let d = self.print_data();
-        let path = std::env::temp_dir().join(format!("NeramitPlanner-print-{}.pdf", chrono::Local::now().format("%Y%m%d-%H%M%S")));
-        if let Err(e) = crate::export::write_pdf(&path, &d) {
-            self.show_error(e);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let filename = format!("NeramitPlanner-print-{}.pdf", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+            let bytes = crate::export::pdf_bytes(&d);
+            match crate::web_io::download_bytes(&filename, "application/pdf", &bytes) {
+                Ok(()) => {
+                    self.status = crate::i18n::trf("Exported {}", &[&filename]);
+                    self.backstage = None;
+                }
+                Err(e) => self.show_error(e),
+            }
             return;
         }
-        let mut printed = true;
-        for _ in 0..self.print.copies.clamp(1, 99) {
-            if !shell_print(&path) {
-                printed = false;
-                break;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = std::env::temp_dir().join(format!("NeramitPlanner-print-{}.pdf", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            if let Err(e) = crate::export::write_pdf(&path, &d) {
+                self.show_error(e);
+                return;
             }
-        }
-        if printed {
-            self.status = crate::i18n::trf("Sent {} to the printer", &[&d.title]);
-            self.backstage = None;
-        } else {
-            let _ = std::process::Command::new("explorer").arg(&path).spawn();
-            self.show_error("No program is registered to print PDF files. The pages were opened instead; print them from there.");
+            let mut printed = true;
+            for _ in 0..self.print.copies.clamp(1, 99) {
+                if !shell_print(&path) {
+                    printed = false;
+                    break;
+                }
+            }
+            if printed {
+                self.status = crate::i18n::trf("Sent {} to the printer", &[&d.title]);
+                self.backstage = None;
+            } else {
+                #[cfg(windows)]
+                let _ = std::process::Command::new("explorer").arg(&path).spawn();
+                self.show_error("No program is registered to print PDF files. The pages were opened instead; print them from there.");
+            }
         }
     }
 
@@ -5018,16 +5165,10 @@ impl App {
             }
             1 => {
                 let bytes = include_bytes!("../examples/sample.neramit");
-                let tmp = std::env::temp_dir().join("neramit-planner-template.neramit");
-                if std::fs::write(&tmp, bytes).is_ok() {
-                    self.open_path(tmp.clone());
-                    let _ = std::fs::remove_file(&tmp);
-                    self.recent.retain(|r| r != &tmp);
-                    save_list("recent.txt", &self.recent);
-                    self.path = None;
-                    self.dirty = true;
-                    self.backstage = None;
-                }
+                self.open_bytes("sample.neramit", bytes);
+                self.path = None;
+                self.dirty = true;
+                self.backstage = None;
             }
             id if id >= 10 => {
                 let start = chrono::Local::now().date_naive();
@@ -5047,9 +5188,10 @@ impl App {
                 }
             }
             _ => {
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("New from existing project")
-                    .add_filter("All Projects", &["neramit", "mpp", "mpt", "xml"])
+                    .add_filter("All Projects", &["neramit", "npp", "mpp", "mpt", "xml"])
                     .pick_file()
                 {
                     self.open_path(p);
@@ -5058,15 +5200,106 @@ impl App {
                     self.dirty = true;
                     self.backstage = None;
                 }
+                #[cfg(target_arch = "wasm32")]
+                crate::web_io::pick_file(".neramit,.npp,.mpp,.mpt,.xml", false, crate::web_io::PickKind::OpenProject);
             }
         }
     }
 
     pub fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(p) = dropped.into_iter().next() {
-            self.cmd_open_path(p);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+            if let Some(p) = dropped.into_iter().next() {
+                self.cmd_open_path(p);
+            }
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.clone());
+            if let Some(file) = dropped.into_iter().next() {
+                let name = file.path().to_string_lossy().to_string();
+                let ext = file.path().extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                let kind = if matches!(ext.as_str(), "xlsx" | "xlsm" | "csv") {
+                    crate::web_io::PickKind::ImportBoq
+                } else {
+                    crate::web_io::PickKind::OpenProject
+                };
+                let ctx_clone = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(bytes) = file.bytes_async().await {
+                        crate::web_io::push_picked_file(crate::web_io::PickedFile { kind, name, bytes });
+                        ctx_clone.request_repaint();
+                    }
+                });
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_web_picked_files(&mut self, ctx: &egui::Context) {
+        let picked = crate::web_io::take_picked_files();
+        if picked.is_empty() {
+            return;
+        }
+        for file in picked {
+            match file.kind {
+                crate::web_io::PickKind::OpenProject => {
+                    self.open_bytes(&file.name, &file.bytes);
+                }
+                crate::web_io::PickKind::ImportBoq => {
+                    crate::boq::open_bytes(self, &file.name, &file.bytes);
+                }
+                crate::web_io::PickKind::InsertProject => {
+                    match fileio::load_bytes(&file.name, &file.bytes) {
+                        Ok(sub) => {
+                            self.checkpoint();
+                            let base_uid = self.doc.next_uid;
+                            for mut t in sub.tasks {
+                                t.uid += base_uid;
+                                t.outline_level = t.outline_level.saturating_add(1);
+                                self.doc.tasks.push(t);
+                            }
+                            self.doc.next_uid = self.doc.tasks.iter().map(|t| t.uid + 1).max().unwrap_or(self.doc.next_uid);
+                            self.recalc();
+                            self.dirty = true;
+                            self.status = crate::i18n::trf("Inserted {}", &[&file.name]);
+                        }
+                        Err(e) => self.show_error(e),
+                    }
+                }
+                crate::web_io::PickKind::ShareResources => {
+                    self.status = crate::i18n::tr("Shared resource pools require local filesystem access (Desktop edition).").to_string();
+                }
+                crate::web_io::PickKind::CompareProject => {
+                    crate::compare::compare_with_bytes(self, &file.name, &file.bytes);
+                }
+                crate::web_io::PickKind::FieldImport => {
+                    match String::from_utf8(file.bytes)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| crate::field_update::parse_and_diff(&self.doc, &s))
+                    {
+                        Ok(rows) => {
+                            self.dialog = Some(Dialog::FieldImport(crate::field_update::FieldImportState {
+                                source_name: file.name,
+                                rows,
+                            }));
+                        }
+                        Err(e) => self.show_error(e),
+                    }
+                }
+                crate::web_io::PickKind::PortfolioAdd => {
+                    let status = self.status_instant().date();
+                    if let Some(Dialog::Portfolio(ref mut st)) = self.dialog {
+                        match fileio::load_bytes(&file.name, &file.bytes) {
+                            Ok(doc) => st.rows.push(crate::portfolio::summarize_project(&doc, Some(PathBuf::from(&file.name)), status)),
+                            Err(e) => st.error = Some(format!("{}: {e}", file.name)),
+                        }
+                    }
+                }
+            }
+        }
+        ctx.request_repaint();
     }
 }
 
@@ -5224,7 +5457,15 @@ impl Default for UserSettings {
 }
 
 impl UserSettings {
+    #[cfg(target_arch = "wasm32")]
+    const WEB_KEY: &'static str = "neramit_planner_settings_v1";
+
     pub fn load() -> UserSettings {
+        #[cfg(target_arch = "wasm32")]
+        let mut s: UserSettings = crate::web_io::storage_get(Self::WEB_KEY)
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
         let mut s: UserSettings = settings_dir()
             .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -5232,6 +5473,7 @@ impl UserSettings {
         if !s.language_chosen {
             s.language = 0;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if s.user_name.is_empty() {
             // like Project, default the user name to the Windows account name
             s.user_name = std::env::var("USERNAME").unwrap_or_default();
@@ -5244,6 +5486,14 @@ impl UserSettings {
         if NO_PERSIST.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(t) = serde_json::to_string(self) {
+                let _ = crate::web_io::storage_set(Self::WEB_KEY, &t);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(d) = settings_dir() {
             let _ = std::fs::create_dir_all(&d);
             if let Ok(t) = serde_json::to_string_pretty(self) {
@@ -5575,6 +5825,7 @@ mod tests {
 
 
 /// ShellExecute "print" on a file (true when Windows accepted it).
+#[cfg(windows)]
 fn shell_print(path: &std::path::Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
@@ -5583,5 +5834,9 @@ fn shell_print(path: &std::path::Path) -> bool {
     // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call
     let r = unsafe { windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE) };
     r as isize > 32
+}
 
+#[cfg(not(windows))]
+fn shell_print(_path: &std::path::Path) -> bool {
+    false
 }

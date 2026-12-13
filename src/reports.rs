@@ -1419,6 +1419,7 @@ fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
         ui.data_mut(|d| d.insert_persisted(ipc_id, ipc_idx));
         if ui.button(tr("Export IPC (.html)")).clicked() {
             let default_name = format!("IPC-{}.html", ipc_idx + 1);
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = rfd::FileDialog::new()
                 .set_title(tr("Export IPC (.html)").to_string())
                 .add_filter("HTML", &["html"])
@@ -1428,6 +1429,10 @@ fn payment_schedule(app: &App, ui: &mut Ui) -> Option<u32> {
                 if let Ok(html) = crate::payments::export_ipc_html(&app.doc, status, ipc_idx, crate::i18n::is_thai()) {
                     let _ = std::fs::write(&p, html);
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            if let Ok(html) = crate::payments::export_ipc_html(&app.doc, status, ipc_idx, crate::i18n::is_thai()) {
+                let _ = crate::web_io::download_bytes(&default_name, "text/html;charset=utf-8", html.as_bytes());
             }
         }
     });
