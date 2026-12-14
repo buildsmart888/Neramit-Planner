@@ -1073,6 +1073,74 @@ impl Default for Timescale {
 
 // ====================================================================== all together
 
+fn mc_plan() -> Rgb { [0x25, 0x63, 0xEB] }
+fn mc_actual() -> Rgb { [0x14, 0x7A, 0x42] }
+fn mc_finished() -> Rgb { [0x10, 0x98, 0x5C] }
+fn mc_ahead() -> Rgb { [0x0E, 0xA5, 0x84] }
+fn mc_on_plan() -> Rgb { [0x3B, 0x82, 0xF6] }
+fn mc_delay() -> Rgb { [0xF5, 0x9E, 0x0B] }
+fn mc_critical() -> Rgb { [0xDC, 0x26, 0x26] }
+fn mc_not_start() -> Rgb { [0x64, 0x95, 0xED] }
+
+/// User-customizable colors and 2-row (Plan/Actual) bar mode for Gantt & Master Schedule.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct MasterColors {
+    /// Draw 2 stacked bars per task row: top = Plan, bottom = Actual/Progress
+    #[serde(default)]
+    pub dual_row_bars: bool,
+    /// In 2-row mode, color the bottom Actual bar by status color instead of `actual_bar`
+    #[serde(default)]
+    pub actual_uses_status: bool,
+    #[serde(default = "mc_plan")]
+    pub plan_bar: Rgb,
+    #[serde(default = "mc_actual")]
+    pub actual_bar: Rgb,
+    #[serde(default = "mc_finished")]
+    pub finished: Rgb,
+    #[serde(default = "mc_ahead")]
+    pub ahead: Rgb,
+    #[serde(default = "mc_on_plan")]
+    pub on_plan: Rgb,
+    #[serde(default = "mc_delay")]
+    pub delay: Rgb,
+    #[serde(default = "mc_critical")]
+    pub critical: Rgb,
+    #[serde(default = "mc_not_start")]
+    pub not_start: Rgb,
+}
+
+impl Default for MasterColors {
+    fn default() -> Self {
+        Self {
+            dual_row_bars: false,
+            actual_uses_status: false,
+            plan_bar: mc_plan(),
+            actual_bar: mc_actual(),
+            finished: mc_finished(),
+            ahead: mc_ahead(),
+            on_plan: mc_on_plan(),
+            delay: mc_delay(),
+            critical: mc_critical(),
+            not_start: mc_not_start(),
+        }
+    }
+}
+
+impl MasterColors {
+    pub fn status_rgb(&self, st: crate::model::TaskProgressStatus, critical_delay: bool) -> Rgb {
+        if critical_delay && st == crate::model::TaskProgressStatus::Delay {
+            return self.critical;
+        }
+        match st {
+            crate::model::TaskProgressStatus::Finished => self.finished,
+            crate::model::TaskProgressStatus::Ahead => self.ahead,
+            crate::model::TaskProgressStatus::OnPlan => self.on_plan,
+            crate::model::TaskProgressStatus::Delay => self.delay,
+            crate::model::TaskProgressStatus::NotStart => self.not_start,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Formatting {
     /// styles that differ from the defaults, by item
@@ -1108,6 +1176,9 @@ pub struct Formatting {
     /// Format > Gridlines > Progress Lines: a line through the progress of the tasks at the status date
     #[serde(default)]
     pub progress_lines: bool,
+    /// Customizable Plan / Actual / Status colors and 2-row Gantt bar mode
+    #[serde(default)]
+    pub master_colors: MasterColors,
 }
 
 impl Default for Formatting {
@@ -1142,6 +1213,7 @@ impl Default for Formatting {
             baseline_bars: None,
             slippage: None,
             progress_lines: false,
+            master_colors: MasterColors::default(),
         }
     }
 }

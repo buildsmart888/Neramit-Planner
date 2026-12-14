@@ -168,6 +168,8 @@ pub enum Cmd {
     TogglePercentTable,
     ToggleManpowerOverlay,
     ToggleStatusBarColors,
+    ToggleDualRowBars,
+    MasterColors,
     ToggleStatusLegend,
     ApplyMasterCols,
     SetOverlayPeriod(u8),
@@ -590,6 +592,11 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
         Cmd::TogglePercentTable => app.show_percent_table = !app.show_percent_table,
         Cmd::ToggleManpowerOverlay => app.show_manpower_overlay = !app.show_manpower_overlay,
         Cmd::ToggleStatusBarColors => app.status_bar_colors = !app.status_bar_colors,
+        Cmd::ToggleDualRowBars => {
+            app.doc.formatting.master_colors.dual_row_bars = !app.doc.formatting.master_colors.dual_row_bars;
+            app.dirty = true;
+        }
+        Cmd::MasterColors => crate::fmt_dialogs::open_master_colors(app),
         Cmd::ToggleStatusLegend => app.show_status_legend = !app.show_status_legend,
         Cmd::ApplyMasterCols => app.apply_construction_columns(),
         Cmd::SetOverlayPeriod(p) => app.overlay_period = p,
@@ -1332,7 +1339,11 @@ fn tab_spec(app: &App) -> Vec<(&'static str, Vec<It>)> {
                     ]),
                     It::Col(vec![
                         It::C { label: "Status Colors", cmd: Some(Cmd::ToggleStatusBarColors), on: app.status_bar_colors, enabled: gantt },
+                        It::C { label: "2-Row Bars", cmd: Some(Cmd::ToggleDualRowBars), on: app.doc.formatting.master_colors.dual_row_bars, enabled: gantt },
                         It::C { label: "Legend Bar", cmd: Some(Cmd::ToggleStatusLegend), on: app.show_status_legend, enabled: gantt },
+                    ]),
+                    It::Col(vec![
+                        It::S { label: "Bar Colors...", cmd: Some(Cmd::MasterColors), menu: None, on: false, enabled: gantt },
                         It::S { label: "Master Cols", cmd: Some(Cmd::ApplyMasterCols), menu: None, on: false, enabled: gantt },
                     ]),
                     lm("S-Curve\nScale", "scurve_period", gantt),

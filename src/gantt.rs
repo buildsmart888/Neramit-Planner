@@ -1024,8 +1024,54 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
             continue;
         }
         let cy = y + rh / 2.0;
+        let mc = fmt.master_colors;
         let cats = categories(&app.doc, t);
         let mut main_done = false;
+
+        // Optional 2-Row Gantt Bar mode: Top half = Plan bar, Bottom half = Actual/Progress bar
+        if mc.dual_row_bars && !t.is_summary && !t.is_milestone() && t.active {
+            if let (Some(px0), Some(px1)) = (field_x(app, &s, t, BarField::Start, hours), field_x(app, &s, t, BarField::Finish, hours)) {
+                let (px0, px1) = (px0.min(px1), px0.max(px1).max(px0.min(px1) + 2.0));
+                let h2 = (rh * 0.34).clamp(4.5, 9.0);
+                let cy_top = y + rh * 0.28;
+                let cy_bot = y + rh * 0.72;
+                let plan_col = theme::rgb(mc.plan_bar);
+                let top_rect = Rect::from_min_max(Pos2::new(px0, cy_top - h2 * 0.5), Pos2::new(px1, cy_top + h2 * 0.5));
+                bp.rect_filled(top_rect, 1.5, plan_col);
+
+                let st_prog = app.doc.task_progress_status(i, app.doc.cut_off_date());
+                let crit_delay = t.critical && fmt.show_critical && st_prog == crate::model::TaskProgressStatus::Delay;
+                let act_col = if mc.actual_uses_status {
+                    theme::rgb(mc.status_rgb(st_prog, crit_delay))
+                } else {
+                    theme::rgb(mc.actual_bar)
+                };
+
+                let mut right_edge = px1;
+                if t.percent_complete > 0 || t.actual_start.is_some() {
+                    let ax0 = field_x(app, &s, t, BarField::ActualStart, hours).unwrap_or(px0);
+                    let ax1 = if t.percent_complete >= 100 {
+                        field_x(app, &s, t, BarField::ActualFinish, hours)
+                            .or_else(|| field_x(app, &s, t, BarField::Finish, hours))
+                            .unwrap_or(px1)
+                    } else {
+                        field_x(app, &s, t, BarField::CompleteThrough, hours)
+                            .unwrap_or_else(|| ax0 + (px1 - px0) * (t.percent_complete as f32 / 100.0))
+                    };
+                    let (ax0, ax1) = (ax0.min(ax1), ax0.max(ax1).max(ax0.min(ax1) + 2.0));
+                    let bot_rect = Rect::from_min_max(Pos2::new(ax0, cy_bot - h2 * 0.5), Pos2::new(ax1, cy_bot + h2 * 0.5));
+                    bp.rect_filled(bot_rect, 1.5, act_col);
+                    right_edge = right_edge.max(ax1);
+                }
+
+                // Inline P% (top) & A% (bottom) labels aligned with each bar row
+                let plan_p = app.doc.task_plan_pct_at(i, app.doc.cut_off_date());
+                bp.text(Pos2::new(right_edge + 5.0, cy_top), Align2::LEFT_CENTER, format!("P {plan_p:.1}%"), FontId::proportional(8.8), plan_col);
+                bp.text(Pos2::new(right_edge + 5.0, cy_bot), Align2::LEFT_CENTER, format!("A {}%", t.percent_complete), FontId::proportional(8.8), act_col);
+                continue;
+            }
+        }
+
         let styles = if app.view == crate::app::View::TrackingGantt { &fmt.tracking_bar_styles } else { &fmt.bar_styles };
         for st in styles {
             if !style_applies(&app.doc, st, t, &cats) {
@@ -1049,12 +1095,8 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                 };
             } else if app.status_bar_colors && is_main && !t.is_summary && !t.is_milestone() && t.active {
                 let st_prog = app.doc.task_progress_status(i, app.doc.cut_off_date());
-                if t.critical && fmt.show_critical && st_prog == crate::model::TaskProgressStatus::Delay {
-                    look.middle.color = [0xDC, 0x26, 0x26];
-                } else {
-                    let (r, g, b) = st_prog.rgb();
-                    look.middle.color = [r, g, b];
-                }
+                let crit_delay = t.critical && fmt.show_critical && st_prog == crate::model::TaskProgressStatus::Delay;
+                look.middle.color = mc.status_rgb(st_prog, crit_delay);
             }
             let texts = if is_main { t.bar_text.unwrap_or(st.text) } else { st.text };
             if is_main {
@@ -1122,8 +1164,8 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
             }
             if app.status_bar_colors && is_main && !t.is_milestone() && t.active {
                 let plan_p = app.doc.task_plan_pct_at(i, app.doc.cut_off_date());
-                let p_rect = bp.text(Pos2::new(right_end_x, cy), Align2::LEFT_CENTER, format!("P {plan_p:.1}%"), FontId::proportional(9.5), Color32::from_rgb(0x25, 0x63, 0xEB));
-                bp.text(Pos2::new(p_rect.right() + 5.0, cy), Align2::LEFT_CENTER, format!("A {}%", t.percent_complete), FontId::proportional(9.5), Color32::from_rgb(0x10, 0x98, 0x5C));
+                let p_rect = bp.text(Pos2::new(right_end_x, cy), Align2::LEFT_CENTER, format!("P {plan_p:.1}%"), FontId::proportional(9.5), theme::rgb(mc.plan_bar));
+                bp.text(Pos2::new(p_rect.right() + 5.0, cy), Align2::LEFT_CENTER, format!("A {}%", t.percent_complete), FontId::proportional(9.5), theme::rgb(mc.actual_bar));
             }
         }
     }

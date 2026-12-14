@@ -1713,3 +1713,92 @@ pub fn apply_gallery(app: &mut App, g: u8) {
         }
     }
 }
+
+pub fn open_master_colors(app: &mut App) {
+    app.commit_edit();
+    app.dialog = Some(crate::dialogs::Dialog::MasterColors(app.doc.formatting.master_colors));
+}
+
+/// Interactive color picker & 2-Row (Plan/Actual) bar layout settings for Gantt & Master Schedule.
+pub fn show_master_colors(app: &mut App, ctx: &egui::Context, mut mc: MasterColors) -> Option<MasterColors> {
+    let (mut ok, mut cancel) = (false, false);
+    crate::theme::modal(egui::Id::unique("master_colors")).show(ctx, |ui| {
+        crate::theme::dialog_spacing(ui);
+        ui.set_min_width(400.0);
+        ui.label(RichText::new(tr("Gantt Plan / Actual & Status Colors")).strong().size(14.0));
+        ui.separator();
+
+        ui.checkbox(&mut mc.dual_row_bars, tr("2-Row Gantt Bars (Top = Plan, Bottom = Actual)"))
+            .on_hover_text(tr("Show Plan bar on top half and Actual/Progress bar on bottom half of each task row"));
+        ui.add_enabled(
+            mc.dual_row_bars,
+            egui::Checkbox::new(&mut mc.actual_uses_status, tr("Color bottom Actual bar by Progress Status")),
+        );
+
+        ui.add_space(6.0);
+        ui.label(RichText::new(tr("Plan / Actual Bar Colors")).strong());
+        egui::Grid::new("mc_pa_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+            ui.label(tr("Plan Bar (Top):"));
+            ui.color_edit_button_srgb(&mut mc.plan_bar);
+            ui.end_row();
+            ui.label(tr("Actual Bar (Bottom):"));
+            ui.color_edit_button_srgb(&mut mc.actual_bar);
+            ui.end_row();
+        });
+
+        ui.add_space(8.0);
+        ui.label(RichText::new(tr("Status Bar Colors (when Status Color is ON)")).strong());
+        egui::Grid::new("mc_st_grid").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("FINISHED:");
+            ui.color_edit_button_srgb(&mut mc.finished);
+            ui.label("AHEAD:");
+            ui.color_edit_button_srgb(&mut mc.ahead);
+            ui.end_row();
+
+            ui.label("ON PLAN:");
+            ui.color_edit_button_srgb(&mut mc.on_plan);
+            ui.label("DELAY:");
+            ui.color_edit_button_srgb(&mut mc.delay);
+            ui.end_row();
+
+            ui.label("CRITICAL:");
+            ui.color_edit_button_srgb(&mut mc.critical);
+            ui.label("NOT START:");
+            ui.color_edit_button_srgb(&mut mc.not_start);
+            ui.end_row();
+        });
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button(tr("Reset Defaults")).clicked() {
+                let keep_dual = mc.dual_row_bars;
+                mc = MasterColors::default();
+                mc.dual_row_bars = keep_dual;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tr("Cancel")).clicked() {
+                    cancel = true;
+                }
+                if ui.button(RichText::new(tr("OK")).strong()).clicked() {
+                    ok = true;
+                }
+            });
+        });
+    });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        cancel = true;
+    }
+    if ok {
+        app.checkpoint();
+        app.doc.formatting.master_colors = mc;
+        app.dirty = true;
+        None
+    } else if cancel {
+        None
+    } else {
+        Some(mc)
+    }
+}
+

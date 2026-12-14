@@ -285,6 +285,7 @@ pub enum Dialog {
     TaskInfo(Box<TaskInfoState>),
     FormatBar(FormatBarState),
     BarStyles(BarStylesState),
+    MasterColors(crate::format::MasterColors),
     Layout(LayoutState),
     Gridlines(GridlinesState),
     TextStyles(TextStylesState),
@@ -1904,6 +1905,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         },
         Dialog::BarStyles(st) => match show_bar_styles(app, ctx, st) {
             Some(s) => next = Some(Dialog::BarStyles(s)),
+            None => keep = false,
+        },
+        Dialog::MasterColors(mc) => match crate::fmt_dialogs::show_master_colors(app, ctx, mc) {
+            Some(s) => next = Some(Dialog::MasterColors(s)),
             None => keep = false,
         },
         Dialog::Layout(st) => match show_layout(app, ctx, st) {

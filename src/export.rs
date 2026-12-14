@@ -126,6 +126,8 @@ pub struct ExportData {
     pub cashflow_acc_thb: Vec<Option<f64>>,
     /// Optional manual % Baseline (ACC) override mapped to `scurve.ends`
     pub manual_baseline_acc: Option<Vec<f64>>,
+    /// User-customizable Plan / Actual / Status colors and 2-row bar layout
+    pub master_colors: crate::format::MasterColors,
 }
 
 impl ExportData {
@@ -183,7 +185,10 @@ impl ExportData {
                 for &col in &selected_tcols {
                     cells.push(app.cell_text(i, col));
                 }
-                let status_rgb = doc.task_progress_status(i, cut_off).rgb();
+                let st_prog = doc.task_progress_status(i, cut_off);
+                let crit_delay = t.critical && doc.formatting.show_critical && st_prog == crate::model::TaskProgressStatus::Delay;
+                let c = doc.formatting.master_colors.status_rgb(st_prog, crit_delay);
+                let status_rgb = (c[0], c[1], c[2]);
                 ExportRow {
                     id: i + 1,
                     level: t.outline_level,
@@ -332,6 +337,7 @@ impl ExportData {
             forecast_acc_thb,
             cashflow_acc_thb,
             manual_baseline_acc,
+            master_colors: doc.formatting.master_colors,
         }
     }
 }
@@ -1549,6 +1555,27 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 if row_h >= 8.0 {
                     cv.text(x0 + m + 2.0, cy + 2.0, (font_sz - 1.0).max(4.5), false, &shape(&r.bar_date), ink);
                 }
+            } else if d.master_colors.dual_row_bars && r.active {
+                let mc = d.master_colors;
+                let h2 = (row_h * 0.34).clamp(1.8, 4.5);
+                let cy_top = row_y(k) + row_h * 0.28;
+                let cy_bot = row_y(k) + row_h * 0.72;
+                let bw = (x1 - x0).max(1.0);
+                let pcol = rgb(mc.plan_bar[0], mc.plan_bar[1], mc.plan_bar[2]);
+                cv.fill_rect(x0, cy_top - h2 * 0.5, bw, h2, pcol);
+                if r.percent > 0 {
+                    let aw = (bw * r.percent as f32 / 100.0).max(1.0);
+                    let acol = if mc.actual_uses_status {
+                        let (sr, sg, sb) = r.status_rgb;
+                        rgb(sr, sg, sb)
+                    } else {
+                        rgb(mc.actual_bar[0], mc.actual_bar[1], mc.actual_bar[2])
+                    };
+                    cv.fill_rect(x0, cy_bot - h2 * 0.5, aw, h2, acol);
+                }
+                if !r.resources.is_empty() && row_h >= 8.5 {
+                    cv.text(x1 + 3.0, cy + 2.0, (font_sz - 1.0).max(4.5), false, &shape(&r.resources), ink);
+                }
             } else {
                 let (fill, edge) = if !r.active {
                     (rgb(0xFF, 0xFF, 0xFF), rgb(0x99, 0x99, 0x99))
@@ -1739,15 +1766,21 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
         let fy = d.page_h - MARGIN - 6.0;
         if d.status_legend {
             let ly = fy - 14.0;
-            let items: [(&str, Rgb); 7] = [
-                ("FINISHED", rgb(16, 152, 92)),
-                ("AHEAD", rgb(14, 165, 132)),
-                ("ON PLAN", rgb(59, 130, 246)),
-                ("DELAY", rgb(245, 158, 11)),
-                ("CRITICAL", rgb(220, 38, 38)),
-                ("NOT START", rgb(100, 149, 237)),
+            let mc = d.master_colors;
+            let mut items: Vec<(&str, Rgb)> = Vec::with_capacity(9);
+            if mc.dual_row_bars {
+                items.push(("PLAN", rgb(mc.plan_bar[0], mc.plan_bar[1], mc.plan_bar[2])));
+                items.push(("ACTUAL", rgb(mc.actual_bar[0], mc.actual_bar[1], mc.actual_bar[2])));
+            }
+            items.extend_from_slice(&[
+                ("FINISHED", rgb(mc.finished[0], mc.finished[1], mc.finished[2])),
+                ("AHEAD", rgb(mc.ahead[0], mc.ahead[1], mc.ahead[2])),
+                ("ON PLAN", rgb(mc.on_plan[0], mc.on_plan[1], mc.on_plan[2])),
+                ("DELAY", rgb(mc.delay[0], mc.delay[1], mc.delay[2])),
+                ("CRITICAL", rgb(mc.critical[0], mc.critical[1], mc.critical[2])),
+                ("NOT START", rgb(mc.not_start[0], mc.not_start[1], mc.not_start[2])),
                 ("SUMMARY", rgb(16, 16, 16)),
-            ];
+            ]);
             let mut lx = MARGIN;
             for (lbl, col) in items {
                 cv.fill_rect(lx, ly - 5.0, 6.0, 5.0, col);

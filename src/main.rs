@@ -565,6 +565,13 @@ fn quick_filter_bar(this: &mut App, ui: &mut egui::Ui) {
     if ui.selectable_label(this.status_bar_colors, tr("Status Color")).on_hover_text(tr("Color bars by progress status (Finished/Ahead/On Plan/Delay)")).clicked() {
         this.status_bar_colors = !this.status_bar_colors;
     }
+    if ui.selectable_label(this.doc.formatting.master_colors.dual_row_bars, tr("2-Row")).on_hover_text(tr("2-Row Gantt Bars: Top = Plan, Bottom = Actual")).clicked() {
+        this.doc.formatting.master_colors.dual_row_bars = !this.doc.formatting.master_colors.dual_row_bars;
+        this.dirty = true;
+    }
+    if ui.small_button(tr("Colors")).on_hover_text(tr("Customize Plan / Actual & Status bar colors")).clicked() {
+        fmt_dialogs::open_master_colors(this);
+    }
     if ui.small_button(tr("Master Cols")).on_hover_text(tr("Switch columns to WBS, Name, Start, Finish, Days, % Plan, % Act, Status, % Fut, +Days")).clicked() {
         this.apply_construction_columns();
     }
@@ -670,13 +677,23 @@ fn status_legend_bar(this: &mut App, ui: &mut egui::Ui) {
     ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, bcol));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(10.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let ui = &mut child;
+    let mc = this.doc.formatting.master_colors;
+    if mc.dual_row_bars {
+        for (lbl, col) in [("PLAN", theme::rgb(mc.plan_bar)), ("ACTUAL", theme::rgb(mc.actual_bar))] {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 7.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 1.5, col);
+            ui.label(egui::RichText::new(lbl).small().strong().color(theme::text_dim()));
+            ui.add_space(6.0);
+        }
+        ui.separator();
+    }
     let items: [(&str, Color32); 6] = [
-        ("FINISHED", Color32::from_rgb(16, 152, 92)),
-        ("AHEAD", Color32::from_rgb(14, 165, 132)),
-        ("ON PLAN", Color32::from_rgb(59, 130, 246)),
-        ("DELAY", Color32::from_rgb(245, 158, 11)),
-        ("CRITICAL", Color32::from_rgb(220, 38, 38)),
-        ("NOT START", Color32::from_rgb(100, 149, 237)),
+        ("FINISHED", theme::rgb(mc.finished)),
+        ("AHEAD", theme::rgb(mc.ahead)),
+        ("ON PLAN", theme::rgb(mc.on_plan)),
+        ("DELAY", theme::rgb(mc.delay)),
+        ("CRITICAL", theme::rgb(mc.critical)),
+        ("NOT START", theme::rgb(mc.not_start)),
     ];
     for (lbl, col) in items {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover());
