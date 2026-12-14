@@ -2082,21 +2082,59 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
         let (fore_thb, cf_thb) = crate::forecast::bottom_table_financials(&app.doc, &sc.ends, plan_series, &sc.actual);
         let has_money = fore_thb.iter().any(|&v| v > 0.0) || cf_thb.iter().flatten().any(|&v| v > 0.0);
 
+        let dark = theme::is_dark();
         let row_h = tr.height() / 6.0;
-        let row_defs: [(&str, Color32, Color32); 6] = [
-            (sc.unit.row_title(), theme::header_bg(), fg_text),
-            ("% Baseline (ACC)", if theme::is_dark() { Color32::from_rgb(0x27, 0x2A, 0x30) } else { Color32::from_rgb(0xF5, 0xF5, 0xF5) }, Color32::from_rgb(0x71, 0x71, 0x7A)),
-            ("% Plan (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) }, Color32::from_rgb(0x25, 0x63, 0xEB)),
-            ("% Actual (ACC)", if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) }, Color32::from_rgb(0x10, 0x98, 0x5C)),
-            ("Forecast (ACC)", if theme::is_dark() { Color32::from_rgb(0x33, 0x29, 0x1B) } else { Color32::from_rgb(0xFF, 0xFB, 0xEB) }, Color32::from_rgb(0xB4, 0x53, 0x09)),
-            ("Cash Flow (ACC)", if theme::is_dark() { Color32::from_rgb(0x1E, 0x2C, 0x2E) } else { Color32::from_rgb(0xF0, 0xFD, 0xFA) }, Color32::from_rgb(0x0F, 0x76, 0x6E)),
+        // (label, row_bg, text_fg, left_accent_bar) — Neramit Planner Forest Green & Sage Editorial palette
+        let row_defs: [(&str, Color32, Color32, Color32); 6] = [
+            (
+                sc.unit.row_title(),
+                if dark { Color32::from_rgb(0x16, 0x3A, 0x24) } else { Color32::from_rgb(0x1E, 0x5F, 0x30) },
+                if dark { Color32::from_rgb(0xE6, 0xF7, 0xEC) } else { Color32::WHITE },
+                Color32::from_rgb(0xF5, 0xB8, 0x3D),
+            ),
+            (
+                "% Baseline (ACC)",
+                if dark { Color32::from_rgb(0x1E, 0x24, 0x22) } else { Color32::from_rgb(0xF6, 0xF8, 0xF6) },
+                if dark { Color32::from_rgb(0xA3, 0xB3, 0xAA) } else { Color32::from_rgb(0x4B, 0x55, 0x63) },
+                Color32::from_rgb(0x6B, 0x72, 0x80),
+            ),
+            (
+                "% Plan (ACC)",
+                if dark { Color32::from_rgb(0x18, 0x20, 0x1D) } else { Color32::WHITE },
+                if dark { Color32::from_rgb(0x6E, 0xD9, 0x9A) } else { Color32::from_rgb(0x14, 0x6C, 0x3A) },
+                Color32::from_rgb(0x1B, 0x7A, 0x43),
+            ),
+            (
+                "% Actual (ACC)",
+                if dark { Color32::from_rgb(0x1B, 0x2D, 0x24) } else { Color32::from_rgb(0xEE, 0xF6, 0xF0) },
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { Color32::from_rgb(0x0D, 0x7A, 0x43) },
+                Color32::from_rgb(0x2E, 0x9B, 0x57),
+            ),
+            (
+                "Forecast (ACC)",
+                if dark { Color32::from_rgb(0x26, 0x22, 0x18) } else { Color32::from_rgb(0xFA, 0xF7, 0xEE) },
+                if dark { Color32::from_rgb(0xF5, 0xC4, 0x51) } else { Color32::from_rgb(0x8A, 0x5A, 0x00) },
+                Color32::from_rgb(0xD9, 0x9B, 0x1E),
+            ),
+            (
+                "Cash Flow (ACC)",
+                if dark { Color32::from_rgb(0x16, 0x2E, 0x23) } else { Color32::from_rgb(0xE4, 0xF2, 0xE8) },
+                if dark { Color32::from_rgb(0x86, 0xEF, 0xAC) } else { Color32::from_rgb(0x14, 0x53, 0x2D) },
+                Color32::from_rgb(0x14, 0x53, 0x2D),
+            ),
         ];
 
-        for (ridx, (_, rbg, _)) in row_defs.iter().enumerate() {
+        for (ridx, (_, rbg, _, _)) in row_defs.iter().enumerate() {
             let y0 = tr.top() + ridx as f32 * row_h;
             let rr = Rect::from_min_max(Pos2::new(tr.left(), y0), Pos2::new(tr.right(), y0 + row_h));
             tp.rect_filled(rr, 0.0, *rbg);
-            tp.hline(tr.x_range(), y0 + row_h, Stroke::new(0.5, border));
+            // Subtle accent divider between % progress rows (1..3) and financial rows (4..5)
+            let line_col = if ridx == 3 {
+                if dark { Color32::from_rgb(0x2F, 0x5E, 0x42) } else { Color32::from_rgb(0xA7, 0xC9, 0xB2) }
+            } else {
+                border
+            };
+            tp.hline(tr.x_range(), y0 + row_h, Stroke::new(if ridx == 3 { 1.0 } else { 0.5 }, line_col));
         }
 
         let label_w = 112.0;
@@ -2143,19 +2181,24 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
                 ];
                 for (ridx, txt) in vals.iter().enumerate() {
                     let cy = tr.top() + (ridx as f32 + 0.5) * row_h;
-                    tp.text(Pos2::new(cx, cy), Align2::CENTER_CENTER, txt, FontId::proportional(9.2), row_defs[ridx].2);
+                    let font = if ridx == 0 { theme::bold(9.5) } else { FontId::proportional(9.2) };
+                    tp.text(Pos2::new(cx, cy), Align2::CENTER_CENTER, txt, font, row_defs[ridx].2);
                 }
             }
         }
 
         // Sticky left label column — clickable shortcuts to Set Baseline / S-Curve / Forecast Worksheet!
         let lrect = Rect::from_min_max(tr.min, Pos2::new(tr.left() + label_w, tr.bottom()));
-        for (ridx, (lbl, rbg, fg)) in row_defs.iter().enumerate() {
+        for (ridx, (lbl, rbg, fg, accent)) in row_defs.iter().enumerate() {
             let y0 = tr.top() + ridx as f32 * row_h;
             let rr = Rect::from_min_max(Pos2::new(lrect.left(), y0), Pos2::new(lrect.right(), y0 + row_h));
             tp.rect_filled(rr, 0.0, *rbg);
+            // 3px Neramit signature left-edge accent stripe
+            let bar = Rect::from_min_max(Pos2::new(lrect.left(), y0 + 1.0), Pos2::new(lrect.left() + 3.0, y0 + row_h - 1.0));
+            tp.rect_filled(bar, 0.0, *accent);
             tp.hline(lrect.x_range(), y0 + row_h, Stroke::new(0.5, border));
-            tp.text(Pos2::new(lrect.left() + 6.0, y0 + row_h * 0.5), Align2::LEFT_CENTER, *lbl, FontId::proportional(9.5), *fg);
+            let font = if ridx == 0 || ridx == 5 { theme::bold(9.5) } else { FontId::proportional(9.5) };
+            tp.text(Pos2::new(lrect.left() + 8.0, y0 + row_h * 0.5), Align2::LEFT_CENTER, *lbl, font, *fg);
             if ridx >= 1 {
                 let tip = match ridx {
                     1 => "Click to Set Baseline (Baseline 0)",
@@ -2164,7 +2207,7 @@ fn draw_gantt_overlays(app: &App, ui: &mut egui::Ui, bp: &egui::Painter, full_p:
                 };
                 let resp = ui.interact(rr, ui.scope_id().with(("pct_tbl_row", ridx)), Sense::click()).on_hover_text(crate::i18n::tr(tip));
                 if resp.hovered() {
-                    tp.rect_stroke(rr.shrink(0.5), 0.0, Stroke::new(1.0, *fg), egui::StrokeKind::Inside);
+                    tp.rect_stroke(rr.shrink(0.5), 0.0, Stroke::new(1.0, *accent), egui::StrokeKind::Inside);
                 }
                 if resp.clicked() {
                     match ridx {

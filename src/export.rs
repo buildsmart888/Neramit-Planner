@@ -1671,20 +1671,21 @@ fn layout_pages(d: &ExportData, record: bool) -> (Fonts, Vec<String>, Vec<Vec<Pr
                 let rh = th / 6.0;
                 let has_bl = sc.current.is_some() || d.manual_baseline_acc.is_some();
                 let has_money = d.forecast_acc_thb.iter().any(|&v| v > 0.0) || d.cashflow_acc_thb.iter().flatten().any(|&v| v > 0.0);
-                let labels: [(&str, Rgb, Rgb); 6] = [
-                    (sc.unit.row_title(), title_bg, ink),
-                    ("% Baseline (ACC)", rgb(0xF5, 0xF5, 0xF5), rgb(0x52, 0x52, 0x5B)),
-                    ("% Plan (ACC)", rgb(0xEF, 0xF6, 0xFF), rgb(0x25, 0x63, 0xEB)),
-                    ("% Actual (ACC)", rgb(0xEC, 0xFD, 0xF5), rgb(0x10, 0x98, 0x5C)),
-                    ("Forecast (ACC)", rgb(0xFF, 0xFB, 0xEB), rgb(0xB4, 0x53, 0x09)),
-                    ("Cash Flow (ACC)", rgb(0xF0, 0xFD, 0xFA), rgb(0x0F, 0x76, 0x6E)),
+                let labels: [(&str, Rgb, Rgb, Rgb); 6] = [
+                    (sc.unit.row_title(), rgb(0x1E, 0x5F, 0x30), rgb(0xFF, 0xFF, 0xFF), rgb(0xF5, 0xB8, 0x3D)),
+                    ("% Baseline (ACC)", rgb(0xF6, 0xF8, 0xF6), rgb(0x4B, 0x55, 0x63), rgb(0x6B, 0x72, 0x80)),
+                    ("% Plan (ACC)", rgb(0xFF, 0xFF, 0xFF), rgb(0x14, 0x6C, 0x3A), rgb(0x1B, 0x7A, 0x43)),
+                    ("% Actual (ACC)", rgb(0xEE, 0xF6, 0xF0), rgb(0x0D, 0x7A, 0x43), rgb(0x2E, 0x9B, 0x57)),
+                    ("Forecast (ACC)", rgb(0xFA, 0xF7, 0xEE), rgb(0x8A, 0x5A, 0x00), rgb(0xD9, 0x9B, 0x1E)),
+                    ("Cash Flow (ACC)", rgb(0xE4, 0xF2, 0xE8), rgb(0x14, 0x53, 0x2D), rgb(0x14, 0x53, 0x2D)),
                 ];
-                for (ridx, (lbl, bgc, fgc)) in labels.iter().enumerate() {
+                for (ridx, (lbl, bgc, fgc, acc)) in labels.iter().enumerate() {
                     let ry = ty + ridx as f32 * rh;
                     cv.fill_rect(MARGIN, ry, table_w, rh, *bgc);
+                    cv.fill_rect(MARGIN, ry, 2.0, rh, *acc);
                     cv.fill_rect(chart_x, ry, chart_w, rh, *bgc);
-                    cv.text_in(MARGIN + 3.0, ry, table_w - 6.0, rh, 5.2, ridx == 0, lbl, 0, *fgc);
-                    cv.line(&[(MARGIN, ry + rh), (d.page_w - MARGIN, ry + rh)], grid, 0.3, None);
+                    cv.text_in(MARGIN + 4.5, ry, table_w - 7.5, rh, 5.2, ridx == 0 || ridx == 5, lbl, 0, *fgc);
+                    cv.line(&[(MARGIN, ry + rh), (d.page_w - MARGIN, ry + rh)], grid, if ridx == 3 { 0.6 } else { 0.3 }, None);
                 }
                 if sc.ends.len() >= 2 {
                     for k in 1..sc.ends.len() {

@@ -688,18 +688,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let edit_cells = app.doc.forecast.edit_cells;
 
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        let dark = theme::is_dark();
         let row_h = 22.0;
-        let bg_head = theme::header_bg();
-        let border = if theme::is_dark() { Color32::from_rgb(0x3A, 0x42, 0x4E) } else { Color32::from_rgb(0xDC, 0xE1, 0xE8) };
+        let bg_head = if dark { Color32::from_rgb(0x16, 0x3A, 0x24) } else { Color32::from_rgb(0x1E, 0x5F, 0x30) };
+        let fg_head = if dark { Color32::from_rgb(0xE6, 0xF7, 0xEC) } else { Color32::WHITE };
+        let head_border = if dark { Color32::from_rgb(0x28, 0x52, 0x38) } else { Color32::from_rgb(0x2E, 0x77, 0x32) };
+        let border = if dark { Color32::from_rgb(0x2E, 0x3A, 0x34) } else { Color32::from_rgb(0xD5, 0xDF, 0xD8) };
 
-        // Header row
+        // Header row (Neramit Planner signature forest green)
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (lbl, w) in [("WBS", 50.0), ("TASK NAME", 190.0), ("START", 78.0), ("FINISH", 78.0), ("BUDGET", 96.0), ("% WEIGHT", 66.0)] {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(w, row_h + 4.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 0.0, bg_head);
-                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, lbl, FontId::proportional(10.0), theme::text_dim());
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, head_border), egui::StrokeKind::Inside);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, lbl, theme::bold(10.0), fg_head);
             }
             for per in &ws.periods {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h + 4.0), egui::Sense::hover());
@@ -707,8 +710,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     period_x0 = Some(r.left());
                 }
                 ui.painter().rect_filled(r, 0.0, bg_head);
-                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, &per.label, FontId::proportional(10.0), theme::text_dim());
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, head_border), egui::StrokeKind::Inside);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, &per.label, theme::bold(10.0), fg_head);
             }
         });
 
@@ -726,16 +729,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     (fmt_money(row.budget), 96.0, Align2::RIGHT_CENTER),
                     (format!("{:.2}%", row.weight_pct), 66.0, Align2::RIGHT_CENTER),
                 ];
-                let fg = if theme::is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF4) } else { theme::TEXT };
+                let row_bg = if row.summary {
+                    if dark { Color32::from_rgb(0x1B, 0x29, 0x21) } else { Color32::from_rgb(0xF0, 0xF6, 0xF1) }
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let fg = if row.summary {
+                    if dark { Color32::from_rgb(0xD9, 0xF3, 0xE2) } else { Color32::from_rgb(0x14, 0x53, 0x2D) }
+                } else if dark {
+                    Color32::from_rgb(0xE6, 0xEC, 0xF4)
+                } else {
+                    theme::TEXT
+                };
                 for (txt, w, al) in &cells {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(*w, row_h), egui::Sense::hover());
+                    if row_bg != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(r, 0.0, row_bg);
+                    }
                     ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
                     let pos = match *al {
                         Align2::LEFT_CENTER => Pos2::new(r.left() + 4.0, r.center().y),
                         Align2::RIGHT_CENTER => Pos2::new(r.right() - 4.0, r.center().y),
                         _ => r.center(),
                     };
-                    ui.painter().with_clip_rect(r).text(pos, *al, txt, FontId::proportional(if row.summary { 10.5 } else { 10.0 }), fg);
+                    let font = if row.summary { theme::bold(10.0) } else { FontId::proportional(10.0) };
+                    ui.painter().with_clip_rect(r).text(pos, *al, txt, font, fg);
                 }
                 for (k, &pct) in row.period_pct.iter().enumerate() {
                     let is_overridden = !row.summary && app.doc.forecast.task_period_pct.get(&row.uid).and_then(|v| v.get(k)).is_some_and(|x| x.is_some());
@@ -743,7 +761,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         let mut val = pct;
                         ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                             if is_overridden {
-                                ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 35));
+                                ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 184, 61, 45));
                             }
                             if ui.add(egui::DragValue::new(&mut val).range(0.0..=100.0).speed(0.1).fixed_decimals(2).suffix("%")).changed() {
                                 let entry = app.doc.forecast.task_period_pct.entry(row.uid).or_default();
@@ -757,9 +775,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         let (r, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
                         if is_overridden {
-                            ui.painter().rect_filled(r.shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 45));
+                            ui.painter().rect_filled(r.shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 184, 61, 55));
+                        } else if row.summary {
+                            ui.painter().rect_filled(r, 0.0, row_bg);
                         } else if pct > 0.001 {
-                            let tint = if theme::is_dark() { Color32::from_rgba_unmultiplied(59, 130, 246, 35) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) };
+                            let tint = if dark { Color32::from_rgba_unmultiplied(30, 122, 68, 36) } else { Color32::from_rgb(0xF3, 0xF8, 0xF4) };
                             ui.painter().rect_filled(r.shrink(1.0), 2.0, tint);
                         }
                         ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
@@ -783,7 +803,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let pad = 8.0;
                     let usable_h = (gy1 - gy0 - pad * 2.0).max(16.0);
                     let y_of = |pct: f64| gy1 - pad - (pct.clamp(0.0, 100.0) as f32 / 100.0) * usable_h;
-                    // Optional gray Baseline curve when manual or Baseline 0 exists
+                    // Optional warm-gold/slate Baseline curve when manual or Baseline 0 exists
                     let bl_pts: Vec<Pos2> = ws
                         .baseline_acc_pct
                         .iter()
@@ -791,10 +811,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .filter_map(|(k, v)| v.map(|pct| Pos2::new(px0 + (k as f32 + 0.5) * per_col_w, y_of(pct))))
                         .collect();
                     if bl_pts.len() >= 2 {
-                        let bcol = Color32::from_rgb(0x71, 0x71, 0x7A);
+                        let bcol = if dark { Color32::from_rgb(0xF5, 0xC4, 0x51) } else { Color32::from_rgb(0xB4, 0x7B, 0x00) };
                         p.add(Shape::line(bl_pts, Stroke::new(1.6, bcol)));
                     }
-                    let col = Color32::from_rgb(0x25, 0x63, 0xEB);
+                    let col = if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { theme::GREEN };
                     let pts: Vec<Pos2> = ws
                         .acc_forecast_pct
                         .iter()
@@ -807,8 +827,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         p.circle_stroke(pt, 3.0, Stroke::new(1.5, col));
                         if k == 0 || k + 1 == pts.len() || k % 2 == 0 {
                             let pill = Rect::from_center_size(Pos2::new(pt.x, pt.y - 11.0), Vec2::new(40.0, 13.0));
-                            p.rect_filled(pill, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 225));
-                            p.rect_stroke(pill, 3.0, Stroke::new(0.7, col), egui::StrokeKind::Inside);
+                            let pill_bg = if dark { Color32::from_rgba_unmultiplied(22, 46, 35, 235) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 235) };
+                            p.rect_filled(pill, 3.0, pill_bg);
+                            p.rect_stroke(pill, 3.0, Stroke::new(0.8, col), egui::StrokeKind::Inside);
                             p.text(pill.center(), Align2::CENTER_CENTER, format!("{v:.1}%"), FontId::proportional(8.5), col);
                         }
                     }
@@ -816,14 +837,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
 
-        // Editable PRELIM row
+        // Editable PRELIM row (Neramit sage accent)
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let pre_bg = if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) };
+            let pre_bg = if dark { Color32::from_rgb(0x1B, 0x2E, 0x23) } else { Color32::from_rgb(0xEE, 0xF6, 0xF0) };
+            let pre_fg = if dark { Color32::from_rgb(0x6E, 0xD9, 0x9A) } else { Color32::from_rgb(0x14, 0x6C, 0x3A) };
             let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 162.0, row_h + 2.0), egui::Sense::hover());
             ui.painter().rect_filled(r, 0.0, pre_bg);
-            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.6, Color32::from_rgb(0x10, 0x98, 0x5C)), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "PRELIM (Site Overhead / Editable Weights)", FontId::proportional(10.0), Color32::from_rgb(0x10, 0x98, 0x5C));
+            ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 3.0, r.bottom())), 0.0, theme::GREEN);
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, "PRELIM (Site Overhead / Editable Weights)", theme::bold(9.5), pre_fg);
             ui.allocate_ui_with_layout(Vec2::new(96.0, row_h + 2.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::DragValue::new(&mut app.doc.forecast.prelim_budget).range(0.0..=1e12).speed(1000.0).fixed_decimals(0)).changed() {
                     app.dirty = true;
@@ -831,7 +854,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             let (rw, _) = ui.allocate_exact_size(Vec2::new(66.0, row_h + 2.0), egui::Sense::hover());
             ui.painter().rect_filled(rw, 0.0, pre_bg);
-            ui.painter().text(Pos2::new(rw.right() - 4.0, rw.center().y), Align2::RIGHT_CENTER, format!("{:.2}%", ws.prelim_weight_pct), FontId::proportional(10.0), Color32::from_rgb(0x10, 0x98, 0x5C));
+            ui.painter().text(Pos2::new(rw.right() - 4.0, rw.center().y), Align2::RIGHT_CENTER, format!("{:.2}%", ws.prelim_weight_pct), FontId::proportional(10.0), pre_fg);
             for k in 0..np {
                 ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                     if ui.add(egui::DragValue::new(&mut app.doc.forecast.prelim_weights[k]).range(0.0..=100.0).speed(0.25).fixed_decimals(2)).changed() {
@@ -844,12 +867,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // Editable % BASELINE (ACC) row (overrides Baseline 0 on Gantt Bottom % Table & PDF when entered!)
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let bl_bg = if theme::is_dark() { Color32::from_rgb(0x27, 0x2A, 0x30) } else { Color32::from_rgb(0xF4, 0xF4, 0xF5) };
-            let bl_fg = Color32::from_rgb(0x52, 0x52, 0x5B);
+            let bl_bg = if dark { Color32::from_rgb(0x1E, 0x24, 0x22) } else { Color32::from_rgb(0xF6, 0xF8, 0xF6) };
+            let bl_fg = if dark { Color32::from_rgb(0xA3, 0xB3, 0xAA) } else { Color32::from_rgb(0x4B, 0x55, 0x63) };
             let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h + 2.0), egui::Sense::hover());
             ui.painter().rect_filled(r, 0.0, bl_bg);
+            ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 3.0, r.bottom())), 0.0, Color32::from_rgb(0x6B, 0x72, 0x80));
             ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "% BASELINE (ACC - Editable Override)", FontId::proportional(9.5), bl_fg);
+            ui.painter().text(Pos2::new(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, "% BASELINE (ACC - Editable Override)", FontId::proportional(9.5), bl_fg);
             ui.allocate_ui_with_layout(Vec2::new(96.0, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                 let has_mbl = app.doc.forecast.manual_baseline_acc.iter().any(|x| x.is_some());
                 if has_mbl {
@@ -865,7 +889,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let is_man = app.doc.forecast.manual_baseline_acc.get(k).is_some_and(|x| x.is_some());
                 ui.allocate_ui_with_layout(Vec2::new(per_col_w, row_h + 2.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                     if is_man {
-                        ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 158, 11, 35));
+                        ui.painter().rect_filled(ui.max_rect().shrink(1.0), 2.0, Color32::from_rgba_unmultiplied(245, 184, 61, 45));
                     }
                     if ui.add(egui::DragValue::new(&mut val).range(0.0..=100.0).speed(0.5).fixed_decimals(2).suffix("%")).changed() {
                         app.doc.forecast.manual_baseline_acc[k] = Some(val);
@@ -879,81 +903,99 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.dirty = true;
         }
 
-        // Bottom 8 Financial Summary rows
-        let summary_rows: [(&str, String, Vec<String>, Color32, Color32); 6] = [
+        // Bottom 6 Financial Summary rows — Neramit Planner Forest Green / Sage / Warm Gold Editorial Theme
+        // (title, total_str, period_vals, row_bg, text_fg, left_accent, bold)
+        let summary_rows: [(&str, String, Vec<String>, Color32, Color32, Color32, bool); 6] = [
             (
                 "FORECAST PROGRESS (%)",
                 "100.00%".into(),
                 ws.forecast_pct.iter().map(|v| format!("{v:.2}%")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x1E, 0x2B, 0x3C) } else { Color32::from_rgb(0xEF, 0xF6, 0xFF) },
-                Color32::from_rgb(0x25, 0x63, 0xEB),
+                if dark { Color32::from_rgb(0x18, 0x20, 0x1D) } else { Color32::WHITE },
+                if dark { Color32::from_rgb(0x6E, 0xD9, 0x9A) } else { Color32::from_rgb(0x14, 0x6C, 0x3A) },
+                Color32::from_rgb(0x1B, 0x7A, 0x43),
+                false,
             ),
             (
                 "ACC. FORECAST PROGRESS (%)",
                 "100.00%".into(),
                 ws.acc_forecast_pct.iter().map(|v| format!("{v:.2}%")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x1B, 0x26, 0x38) } else { Color32::from_rgb(0xE0, 0xF2, 0xFE) },
-                Color32::from_rgb(0x1D, 0x4E, 0xD8),
+                if dark { Color32::from_rgb(0x1B, 0x2D, 0x24) } else { Color32::from_rgb(0xEE, 0xF6, 0xF0) },
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { Color32::from_rgb(0x0D, 0x7A, 0x43) },
+                Color32::from_rgb(0x2E, 0x9B, 0x57),
+                true,
             ),
             (
                 "TASK + PRELIM FORECAST (THB)",
                 fmt_money(ws.total_budget),
                 ws.task_plus_prelim_thb.iter().map(|v| format!("{v:.0}")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x33, 0x29, 0x1B) } else { Color32::from_rgb(0xFF, 0xFB, 0xEB) },
-                Color32::from_rgb(0xB4, 0x53, 0x09),
+                if dark { Color32::from_rgb(0x26, 0x22, 0x18) } else { Color32::from_rgb(0xFA, 0xF7, 0xEE) },
+                if dark { Color32::from_rgb(0xF5, 0xC4, 0x51) } else { Color32::from_rgb(0x8A, 0x5A, 0x00) },
+                Color32::from_rgb(0xD9, 0x9B, 0x1E),
+                false,
             ),
             (
                 "ADJUSTMENT (OP + VAT)",
                 fmt_money(ws.adjustment_thb.iter().sum()),
                 ws.adjustment_thb.iter().map(|v| format!("{v:.0}")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x2D, 0x21, 0x36) } else { Color32::from_rgb(0xF5, 0xF3, 0xFF) },
-                Color32::from_rgb(0x7C, 0x3A, 0xED),
+                if dark { Color32::from_rgb(0x1E, 0x24, 0x22) } else { Color32::from_rgb(0xF5, 0xF7, 0xF5) },
+                if dark { Color32::from_rgb(0xB5, 0xC2, 0xB9) } else { Color32::from_rgb(0x4D, 0x5B, 0x52) },
+                Color32::from_rgb(0x74, 0x85, 0x79),
+                false,
             ),
             (
                 "NET FORECAST (THB)",
                 fmt_money(net_total),
                 ws.net_forecast_thb.iter().map(|v| format!("{v:.0}")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x1B, 0x33, 0x29) } else { Color32::from_rgb(0xEC, 0xFD, 0xF5) },
-                Color32::from_rgb(0x04, 0x78, 0x57),
+                if dark { Color32::from_rgb(0x18, 0x2E, 0x22) } else { Color32::from_rgb(0xE6, 0xF3, 0xEA) },
+                if dark { Color32::from_rgb(0x86, 0xEF, 0xAC) } else { Color32::from_rgb(0x14, 0x53, 0x2D) },
+                Color32::from_rgb(0x14, 0x7A, 0x42),
+                false,
             ),
             (
                 "ACC. NET FORECAST (THB)",
                 fmt_money(net_total),
                 ws.acc_net_forecast_thb.iter().map(|v| format!("{v:.0}")).collect(),
-                if theme::is_dark() { Color32::from_rgb(0x16, 0x2E, 0x25) } else { Color32::from_rgb(0xD1, 0xFA, 0xE5) },
-                Color32::from_rgb(0x06, 0x5F, 0x46),
+                if dark { Color32::from_rgb(0x16, 0x3A, 0x24) } else { Color32::from_rgb(0x1E, 0x5F, 0x30) },
+                if dark { Color32::from_rgb(0xE6, 0xF7, 0xEC) } else { Color32::WHITE },
+                Color32::from_rgb(0xF5, 0xB8, 0x3D),
+                true,
             ),
         ];
 
-        for (title, tot, vals, rbg, fg) in &summary_rows {
+        for (title, tot, vals, rbg, fg, accent, is_bold) in &summary_rows {
+            let font = if *is_bold { theme::bold(9.5) } else { FontId::proportional(9.5) };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h), egui::Sense::hover());
                 ui.painter().rect_filled(r, 0.0, *rbg);
+                ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 3.0, r.bottom())), 0.0, *accent);
                 ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *title, FontId::proportional(9.5), *fg);
+                ui.painter().text(Pos2::new(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, *title, font.clone(), *fg);
                 let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h), egui::Sense::hover());
                 ui.painter().rect_filled(rt, 0.0, *rbg);
                 ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, tot, FontId::proportional(9.5), *fg);
+                ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, tot, font.clone(), *fg);
                 for v in vals {
                     let (rc, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
                     ui.painter().rect_filled(rc, 0.0, *rbg);
                     ui.painter().rect_stroke(rc, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                    ui.painter().text(rc.center(), Align2::CENTER_CENTER, v, FontId::proportional(9.5), *fg);
+                    ui.painter().text(rc.center(), Align2::CENTER_CENTER, v, font.clone(), *fg);
                 }
             });
         }
 
-        // Editable CASH FLOW: ACTUAL (THB) row + ACC row
-        let cf_bg = if theme::is_dark() { Color32::from_rgb(0x16, 0x2C, 0x2E) } else { Color32::from_rgb(0xF0, 0xFD, 0xFA) };
-        let cf_fg = Color32::from_rgb(0x0F, 0x76, 0x6E);
+        // Editable CASH FLOW: ACTUAL (THB) row + ACC row (Neramit warm-gold & deep-forest accent)
+        let cf_bg = if dark { Color32::from_rgb(0x1B, 0x26, 0x22) } else { Color32::from_rgb(0xF7, 0xFA, 0xF8) };
+        let cf_acc_bg = if dark { Color32::from_rgb(0x16, 0x2E, 0x23) } else { Color32::from_rgb(0xE4, 0xF2, 0xE8) };
+        let cf_fg = if dark { Color32::from_rgb(0x86, 0xEF, 0xAC) } else { Color32::from_rgb(0x14, 0x53, 0x2D) };
+        let cf_accent = Color32::from_rgb(0x0F, 0x70, 0x3B);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h + 2.0), egui::Sense::hover());
             ui.painter().rect_filled(r, 0.0, cf_bg);
+            ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 3.0, r.bottom())), 0.0, cf_accent);
             ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (THB - Editable)", FontId::proportional(9.5), cf_fg);
+            ui.painter().text(Pos2::new(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (THB - Editable)", FontId::proportional(9.5), cf_fg);
             let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h + 2.0), egui::Sense::hover());
             ui.painter().rect_filled(rt, 0.0, cf_bg);
             ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
@@ -969,18 +1011,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let (r, _) = ui.allocate_exact_size(Vec2::new(left_w - 96.0, row_h), egui::Sense::hover());
-            ui.painter().rect_filled(r, 0.0, cf_bg);
+            ui.painter().rect_filled(r, 0.0, cf_acc_bg);
+            ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 3.0, r.bottom())), 0.0, Color32::from_rgb(0x14, 0x53, 0x2D));
             ui.painter().rect_stroke(r, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (ACC.)", FontId::proportional(9.5), cf_fg);
+            ui.painter().text(Pos2::new(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, "CASH FLOW: ACTUAL (ACC.)", theme::bold(9.5), cf_fg);
             let (rt, _) = ui.allocate_exact_size(Vec2::new(96.0, row_h), egui::Sense::hover());
-            ui.painter().rect_filled(rt, 0.0, cf_bg);
+            ui.painter().rect_filled(rt, 0.0, cf_acc_bg);
             ui.painter().rect_stroke(rt, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, fmt_money(cf_total), FontId::proportional(9.5), cf_fg);
+            ui.painter().text(Pos2::new(rt.right() - 4.0, rt.center().y), Align2::RIGHT_CENTER, fmt_money(cf_total), theme::bold(9.5), cf_fg);
             for &v in &ws.acc_actual_cf_thb {
                 let (rc, _) = ui.allocate_exact_size(Vec2::new(per_col_w, row_h), egui::Sense::hover());
-                ui.painter().rect_filled(rc, 0.0, cf_bg);
+                ui.painter().rect_filled(rc, 0.0, cf_acc_bg);
                 ui.painter().rect_stroke(rc, 0.0, Stroke::new(0.5, border), egui::StrokeKind::Inside);
-                ui.painter().text(rc.center(), Align2::CENTER_CENTER, if v > 0.0 { format!("{v:.0}") } else { "-".into() }, FontId::proportional(9.5), cf_fg);
+                ui.painter().text(rc.center(), Align2::CENTER_CENTER, if v > 0.0 { format!("{v:.0}") } else { "-".into() }, theme::bold(9.5), cf_fg);
             }
         });
     });
