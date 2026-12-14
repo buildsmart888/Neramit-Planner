@@ -1507,6 +1507,9 @@ impl App {
             self.show_manpower_overlay = false;
             self.status_bar_colors = false;
             self.show_status_legend = false;
+            self.print.scurve_overlay = false;
+            self.print.percent_table = false;
+            self.print.status_legend = false;
             false
         } else {
             self.apply_construction_columns();
@@ -1514,6 +1517,9 @@ impl App {
             self.show_percent_table = true;
             self.status_bar_colors = true;
             self.show_status_legend = true;
+            self.print.scurve_overlay = true;
+            self.print.percent_table = true;
+            self.print.status_legend = true;
             true
         }
     }
