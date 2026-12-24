@@ -52,6 +52,8 @@ pub enum ReportKind {
     LineOfBalance,
     /// Financial Forecast Worksheet (Time-phased %, Prelim, OP/VAT, Net Forecast, Actual Cash Flow)
     ForecastWorksheet,
+    /// Manpower & Resource Histogram Plan (Stacked by trade + Cum. Man-Months + HSE 1:50)
+    ManpowerPlan,
 }
 
 impl ReportKind {
@@ -80,20 +82,21 @@ impl ReportKind {
             ReportKind::SCurve => "S-Curve",
             ReportKind::Payments => "Payment Schedule",
             ReportKind::ScheduleHealth => "Schedule Health Check",
-            ReportKind::Lookahead => "Lookahead Schedule",
+            ReportKind::Lookahead => "3-Week Look-Ahead Plan",
             ReportKind::RiskRegister => "Risk Register",
             ReportKind::WeeklyProgress => "Weekly Progress Report",
             ReportKind::GroupCostSummary => "Cost by Resource Group",
             ReportKind::LineOfBalance => "Line of Balance (LOB)",
             ReportKind::ForecastWorksheet => "Forecast Worksheet",
+            ReportKind::ManpowerPlan => "Manpower & Resource Plan",
         }
     }
 
     /// The Report tab menus: Dashboards, Resources, Costs, In Progress.
     pub fn menu(key: &str) -> &'static [ReportKind] {
         match key {
-            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ProjectOverview, ReportKind::RiskRegister, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
-            "rep_res" => &[ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
+            "rep_dash" => &[ReportKind::Burndown, ReportKind::CostOverview, ReportKind::ManpowerPlan, ReportKind::ProjectOverview, ReportKind::RiskRegister, ReportKind::ScheduleHealth, ReportKind::UpcomingTasks, ReportKind::WorkOverview],
+            "rep_res" => &[ReportKind::ManpowerPlan, ReportKind::OverallocatedResources, ReportKind::ResourceOverview],
             "rep_cost" => &[ReportKind::CashFlow, ReportKind::CostOverruns, ReportKind::EarnedValue, ReportKind::ForecastWorksheet, ReportKind::GroupCostSummary, ReportKind::Payments, ReportKind::ResourceCostOverview, ReportKind::TaskCostOverview],
             "rep_prog" => &[ReportKind::CriticalTasks, ReportKind::LateTasks, ReportKind::LineOfBalance, ReportKind::Lookahead, ReportKind::MilestoneReport, ReportKind::SCurve, ReportKind::SlippingTasks, ReportKind::WeeklyProgress],
             _ => &[],
@@ -111,6 +114,7 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
     let mut jump: Option<u32> = None;
     let mut do_export_pdf = false;
     let mut do_copy_line = false;
+    let mut do_export_4sheet = false;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(Vec2::new(24.0, 12.0))).layout(egui::Layout::top_down(egui::Align::LEFT)));
     egui::ScrollArea::both().id_salt(("report", kind as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.add_space(6.0);
@@ -120,6 +124,9 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
             ui.add_space(12.0);
             if ui.button(tr("Export PDF")).clicked() {
                 do_export_pdf = true;
+            }
+            if ui.button(tr("4-Sheet Control Pack (.html)")).on_hover_text(tr("Export print-ready A3 Landscape 4-Sheet Package (Master Plan, S-Curve, Manpower, 3-Week Look-Ahead)")).clicked() {
+                do_export_4sheet = true;
             }
             if ui.button(tr("Copy for LINE")).clicked() {
                 do_copy_line = true;
@@ -181,10 +188,14 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
                 crate::compare::comparison_page(app, ui);
                 None
             }
-            ReportKind::SCurve => s_curve(app, ui),
+            ReportKind::SCurve => {
+                let j = s_curve(app, ui);
+                crate::control_pack::s_curve_weighting_section(app, ui);
+                j
+            }
             ReportKind::Payments => payment_schedule(app, ui),
             ReportKind::ScheduleHealth => schedule_health(app, ui),
-            ReportKind::Lookahead => lookahead_schedule(app, ui),
+            ReportKind::Lookahead => crate::control_pack::lookahead_makeready_report(app, ui),
             ReportKind::RiskRegister => risk_register_report(app, ui),
             ReportKind::WeeklyProgress => weekly_progress_report(app, ui),
             ReportKind::GroupCostSummary => {
@@ -196,11 +207,18 @@ pub fn report_view(app: &mut App, ui: &mut Ui, area: Rect) {
                 crate::forecast::show(app, ui);
                 None
             }
+            ReportKind::ManpowerPlan => {
+                crate::control_pack::manpower_plan_report(app, ui);
+                None
+            }
         };
         ui.add_space(30.0);
     });
     if do_export_pdf {
         app.cmd_export_report_pdf(kind);
+    }
+    if do_export_4sheet {
+        app.cmd_export_4sheet_html();
     }
     if do_copy_line {
         let text = line_summary_text(&app.doc, app.status_instant().date(), crate::i18n::is_thai());

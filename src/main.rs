@@ -69,6 +69,7 @@ mod alerts;
 #[cfg(test)]
 mod bench_tests;
 mod dashboard;
+mod control_pack;
 mod util;
 #[cfg(target_arch = "wasm32")]
 mod web_io;

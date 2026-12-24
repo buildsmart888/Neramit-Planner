@@ -1374,6 +1374,88 @@ pub struct Project {
     /// Financial Forecast Worksheet settings & Prelim / Cash Flow inputs (Phase 4).
     #[serde(default)]
     pub forecast: ForecastPlan,
+    /// 3-Week Look-Ahead 4-Point Make-Ready Constraint Checks keyed by task UID (แบบ/วัสดุ/พื้นที่/HSE).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub make_ready: std::collections::BTreeMap<u32, MakeReadyCheck>,
+    /// Last Planner Make-Ready Constraint & Action Log (ทะเบียนปลดล็อกอุปสรรคก่อนเข้าทำหน้างาน).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<ConstraintItem>,
+}
+
+/// 4-Point Make-Ready status per task for 3-Week Look-Ahead: 0 = Ready (พร้อม), 1 = Wait (รอ), 2 = Blocked (ติดขัด).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeReadyCheck {
+    #[serde(default)]
+    pub drawing: u8,
+    #[serde(default)]
+    pub material: u8,
+    #[serde(default)]
+    pub area: u8,
+    #[serde(default)]
+    pub hse: u8,
+}
+
+impl MakeReadyCheck {
+    pub fn is_all_ready(&self) -> bool {
+        self.drawing == 0 && self.material == 0 && self.area == 0 && self.hse == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConstraintStatus {
+    #[default]
+    Action,
+    InProgress,
+    Urgent,
+    Ready,
+}
+
+impl ConstraintStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            ConstraintStatus::Action => "Action",
+            ConstraintStatus::InProgress => "In Prog.",
+            ConstraintStatus::Urgent => "Urgent",
+            ConstraintStatus::Ready => "Ready",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            ConstraintStatus::Action => ConstraintStatus::InProgress,
+            ConstraintStatus::InProgress => ConstraintStatus::Urgent,
+            ConstraintStatus::Urgent => ConstraintStatus::Ready,
+            ConstraintStatus::Ready => ConstraintStatus::Action,
+        }
+    }
+}
+
+/// One row in the Last Planner Make-Ready Constraint & Action Log.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ConstraintItem {
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub zone: String,
+    #[serde(default)]
+    pub issue: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub due_date: String,
+    #[serde(default)]
+    pub status: ConstraintStatus,
+}
+
+/// Thai seasonal / monsoon context by calendar month (1..=12): (Thai label, English label, is_rainy).
+pub fn thai_monsoon_label(month: u32) -> (&'static str, &'static str, bool) {
+    match month {
+        5 | 6 | 7 => ("ฝน", "Rainy", true),
+        8 => ("ฝนชุก", "Peak Rain", true),
+        9 | 10 => ("ฝนหนัก", "Heavy Rain", true),
+        11 => ("ปลายฝน", "Late Rain", true),
+        _ => ("แล้ง", "Dry", false),
+    }
 }
 
 /// Persisted inputs for the Financial Forecast Worksheet (Prelim weights, OP%, VAT%, Actual Cash Flow).
@@ -1919,6 +2001,8 @@ impl Project {
             variations: Vec::new(),
             site_logs: Vec::new(),
             forecast: ForecastPlan { show_scurve: true, ..Default::default() },
+            make_ready: std::collections::BTreeMap::new(),
+            constraints: Vec::new(),
         }
     }
 

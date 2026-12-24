@@ -1124,7 +1124,7 @@ impl App {
             last_autosave: AppInstant::now(),
             autosave_sig: None,
             autosave_busy: Default::default(),
-            lookahead_weeks: 2,
+            lookahead_weeks: 3,
             quick_search: String::new(),
             quick_filter: 0,
             show_quick_bar: true,
@@ -4989,6 +4989,35 @@ impl App {
                 Ok(()) => self.status = crate::i18n::trf("Exported {}", &[&filename]),
                 Err(e) => self.show_error(e),
             }
+        }
+    }
+
+    /// Export a print-ready A3 Landscape 4-Sheet Executive Control Package HTML (Master Plan, S-Curve, Manpower, 3-Week Look-Ahead).
+    pub fn cmd_export_4sheet_html(&mut self) {
+        self.commit_edit();
+        let stem = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project1".into());
+        let filename = format!("{stem}-4sheet-control-pack.html");
+        let html = crate::control_pack::export_4sheet_html(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title("Export 4-Sheet Control Package (.html)")
+            .set_file_name(&filename)
+            .add_filter("HTML Control Package (*.html)", &["html"])
+            .save_file()
+        {
+            match std::fs::write(&p, &html) {
+                Ok(()) => {
+                    self.status = crate::i18n::trf("Exported {}", &[&p.display().to_string()]);
+                    #[cfg(windows)]
+                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                }
+                Err(e) => self.show_error(e.to_string()),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        match crate::web_io::download_bytes(&filename, "text/html;charset=utf-8", html.as_bytes()) {
+            Ok(()) => self.status = crate::i18n::trf("Exported {}", &[&filename]),
+            Err(e) => self.show_error(e),
         }
     }
 

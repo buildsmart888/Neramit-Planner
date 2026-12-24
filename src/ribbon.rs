@@ -1684,6 +1684,9 @@ fn fill_menu_items(key: &str, ui: &mut Ui, cmds: &mut Vec<Cmd>, app: &mut App, p
             if key != "resviews" {
                 b(ui, "Gantt Chart", Cmd::View(View::Gantt));
                 b(ui, "Master Schedule (S-Curve + % Table)", Cmd::MasterScheduleMode);
+                b(ui, "S-Curve & Weighting Plan (Sheet 2/4)", Cmd::Report(crate::reports::ReportKind::SCurve));
+                b(ui, "Manpower & Resource Plan (Sheet 3/4)", Cmd::Report(crate::reports::ReportKind::ManpowerPlan));
+                b(ui, "3-Week Look-Ahead & Make-Ready (Sheet 4/4)", Cmd::Report(crate::reports::ReportKind::Lookahead));
                 b(ui, "Forecast Worksheet (Cash Flow)", Cmd::Report(crate::reports::ReportKind::ForecastWorksheet));
                 ui.separator();
                 b(ui, "Task Sheet", Cmd::View(View::TaskSheet));
