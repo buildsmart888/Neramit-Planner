@@ -17,6 +17,7 @@ mod locale;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp;
 mod grid;
+mod manual;
 mod model;
 mod mpp;
 mod mppw;
@@ -419,6 +420,7 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
             this.auto_compact_applied = true;
             if vw < 920.0 {
                 this.quick_ribbon_mode = true;
+                this.show_left_tools = false;
             }
         }
         ctx.set_zoom_factor(if this.touch_mode { 1.22 } else { 1.0 });
@@ -474,28 +476,59 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                     status_legend_bar(this, ui);
                 });
             }
+            let vw = ctx.content_rect().width();
+            let tools_def = 196.0_f32.min((vw * 0.45).max(160.0));
+            let insp_def = (vw * 0.85).clamp(240.0, 310.0);
+            let insp_min = (vw * 0.55).clamp(200.0, 260.0);
+            let insp_max = (vw * 0.92).clamp(260.0, 440.0);
+
+            if this.show_left_tools {
+                let p = if this.swap_sidebars {
+                    egui::Panel::right("cad_tools_rail")
+                } else {
+                    egui::Panel::left("cad_tools_rail")
+                };
+                p.resizable(true)
+                    .default_size(tools_def)
+                    .min_size(156.0)
+                    .max_size(260.0)
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .show(root, |ui| {
+                        ux_phase1::left_tools_rail(this, ui, &mut cmds);
+                    });
+            }
             if this.show_inspector {
-                let vw = ctx.content_rect().width();
-                let insp_def = (vw * 0.85).clamp(240.0, 310.0);
-                let insp_min = (vw * 0.55).clamp(200.0, 260.0);
-                let insp_max = (vw * 0.92).clamp(260.0, 440.0);
-                egui::Panel::right("inspector")
-                    .resizable(true)
+                let p = if this.swap_sidebars {
+                    egui::Panel::left("inspector")
+                } else {
+                    egui::Panel::right("inspector")
+                };
+                p.resizable(true)
                     .default_size(insp_def)
                     .min_size(insp_min)
                     .max_size(insp_max)
                     .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
                     .show(root, |ui| {
                         ux_phase1::inspector_drawer(this, ui, &mut cmds);
                     });
             }
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-                windows_view(this, ui, &mut cmds);
-            });
+            let mut vp_rect = egui::Rect::NOTHING;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(theme::bg()))
+                .show(root, |ui| {
+                    vp_rect = ui.max_rect();
+                    windows_view(this, ui, &mut cmds);
+                });
+            if !this.show_manual && this.dialog.is_none() {
+                ux_phase1::floating_cad_toolbar(this, ctx, vp_rect, &mut cmds);
+            }
             grid::handle_keys(this, ctx, &mut cmds);
         }
 
         dialogs::show(this, ctx);
+        manual::show(this, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         ribbon::window_controls(this, ctx, &mut cmds);
         #[cfg(not(target_arch = "wasm32"))]
@@ -802,6 +835,9 @@ fn global_shortcuts(app: &mut App, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         }
         if i.consume_shortcut(&KS::new(M::COMMAND, Key::N)) {
             cmds.push(Cmd::New);
+        }
+        if i.consume_shortcut(&KS::new(M::NONE, Key::F1)) {
+            app.show_manual = !app.show_manual;
         }
         if i.consume_shortcut(&KS::new(M::NONE, Key::F12)) {
             cmds.push(Cmd::SaveAs);

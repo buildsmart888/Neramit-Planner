@@ -972,6 +972,14 @@ pub struct App {
     pub responsive_pane: u8,
     /// Phase 8 Responsive: ensures narrow-viewport auto Quick Mode runs once
     pub auto_compact_applied: bool,
+    /// Minimal CAD App Shell: collapsible left engineering tools rail
+    pub show_left_tools: bool,
+    /// Minimal CAD App Shell: swap left tools & right inspector sides
+    pub swap_sidebars: bool,
+    /// Interactive In-App Step-by-Step User Manual modal state
+    pub show_manual: bool,
+    pub manual_chapter: usize,
+    pub manual_search: String,
 }
 
 impl App {
@@ -1143,6 +1151,11 @@ impl App {
             touch_mode: false,
             responsive_pane: 0,
             auto_compact_applied: false,
+            show_left_tools: true,
+            swap_sidebars: false,
+            show_manual: false,
+            manual_chapter: 0,
+            manual_search: String::new(),
         };
         match open {
             Some(p) => app.open_path(p),
@@ -5602,7 +5615,7 @@ impl Default for UserSettings {
     fn default() -> Self {
         UserSettings {
             date_format: crate::locale::DEFAULT_FORMAT,
-            classic_ui: true,
+            classic_ui: false,
             user_name: String::new(),
             initials: String::new(),
             calendar_type: 0,

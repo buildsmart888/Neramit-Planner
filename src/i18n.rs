@@ -109,6 +109,7 @@ const TH: &[(&str, &str)] = &[
     ("Project", "โครงการ"),
     ("View", "มุมมอง"),
     ("Help", "วิธีใช้"),
+    ("User\nManual", "คู่มือ\nการใช้งาน"),
     ("Gantt Chart Format", "รูปแบบแผนภูมิแกนต์"),
     ("Chart Format", "รูปแบบแผนภูมิ"),
     ("Theme:", "ธีม:"),

@@ -13,27 +13,20 @@ use crate::theme;
 use chrono::{Local, NaiveDate};
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Ui, Vec2};
 
-// Neramit Planner brand accents
-const NERAMIT_FOREST: Color32 = Color32::from_rgb(0x1E, 0x5F, 0x30);
-const NERAMIT_SAGE_LIGHT: Color32 = Color32::from_rgb(0xEE, 0xF6, 0xF0);
-const NERAMIT_SAGE_DARK: Color32 = Color32::from_rgb(0x18, 0x26, 0x1D);
-const NERAMIT_GOLD: Color32 = Color32::from_rgb(0xD9, 0x9B, 0x1E);
-const NERAMIT_RED: Color32 = Color32::from_rgb(0xC6, 0x28, 0x28);
+// Minimal Engineering CAD accents (Movastruct / Notion / Linear inspired)
+const NERAMIT_FOREST: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A); // Obsidian primary
+const NERAMIT_SAGE_LIGHT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC); // Slate-50
+const NERAMIT_SAGE_DARK: Color32 = Color32::from_rgb(0x0B, 0x0F, 0x19); // Dark canvas
+const NERAMIT_GOLD: Color32 = Color32::from_rgb(0xD9, 0x77, 0x06); // Engineering Amber
+const NERAMIT_RED: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26); // Alert Red
+const NERAMIT_OK: Color32 = Color32::from_rgb(0x16, 0xA3, 0x4A); // On-Track Emerald
 
 fn fg_ink() -> Color32 {
-    if theme::is_dark() {
-        Color32::from_rgb(0xE6, 0xEC, 0xF4)
-    } else {
-        theme::TEXT
-    }
+    theme::text_color()
 }
 
 fn muted_ink() -> Color32 {
-    if theme::is_dark() {
-        Color32::from_rgb(0x9A, 0xA7, 0xB8)
-    } else {
-        theme::TEXT_DIM
-    }
+    theme::text_dim()
 }
 
 /// Compute live project KPIs: (plan_pct, actual_pct, variance, spi, contract_val, days_left)
@@ -94,27 +87,17 @@ fn format_short_money(v: f64, sym: &str) -> String {
     }
 }
 
-fn kpi_chip(ui: &mut Ui, label: &str, value: String, accent: Color32, dark: bool) {
-    let bg = if dark {
-        Color32::from_rgb(0x22, 0x29, 0x32)
-    } else {
-        Color32::WHITE
-    };
-    let border = if dark {
-        Color32::from_rgb(0x34, 0x3F, 0x4C)
-    } else {
-        Color32::from_rgb(0xC9, 0xDD, 0xCE)
-    };
+fn kpi_chip(ui: &mut Ui, label: &str, value: String, accent: Color32, _dark: bool) {
     egui::Frame::NONE
-        .fill(bg)
-        .stroke(Stroke::new(1.0, border))
+        .fill(theme::card_bg())
+        .stroke(Stroke::new(1.0, theme::border()))
         .corner_radius(5.0)
         .inner_margin(egui::Margin::symmetric(8, 2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new(label).size(11.0).color(muted_ink()));
-                ui.label(RichText::new(value).size(11.5).strong().color(accent));
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.label(RichText::new(label).size(10.5).color(muted_ink()));
+                ui.label(RichText::new(value).font(theme::mono(11.5)).strong().color(accent));
             });
         });
 }
@@ -125,10 +108,10 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
     let thai = is_thai();
     let rect = ui.max_rect();
     let p = ui.painter();
-    p.rect_filled(rect, 0.0, if dark { NERAMIT_SAGE_DARK } else { NERAMIT_SAGE_LIGHT });
+    p.rect_filled(rect, 0.0, theme::surface());
     p.line_segment(
-        [egui::pos2(rect.left(), rect.bottom()), egui::pos2(rect.right(), rect.bottom())],
-        Stroke::new(1.0, if dark { Color32::from_rgb(0x2B, 0x3A, 0x30) } else { Color32::from_rgb(0xC7, 0xDB, 0xCC) }),
+        [egui::pos2(rect.left(), rect.bottom() - 0.5), egui::pos2(rect.right(), rect.bottom() - 0.5)],
+        Stroke::new(1.0, theme::border()),
     );
 
     let (plan_pct, actual_pct, variance, spi, contract, days_left) = compute_kpis(app);
@@ -140,14 +123,14 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
 
     egui::ScrollArea::horizontal().id_salt("kpi_strip_scroll").show(ui, |ui| {
         ui.horizontal_centered(|ui| {
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            kpi_chip(ui, if thai { "แผน" } else { "Plan" }, format!("{plan_pct:.1}%"), if dark { Color32::from_rgb(0x7C, 0xC6, 0x91) } else { NERAMIT_FOREST }, dark);
-            kpi_chip(ui, if thai { "จริง" } else { "Actual" }, format!("{actual_pct:.1}%"), if dark { Color32::from_rgb(0x60, 0xA5, 0xFA) } else { Color32::from_rgb(0x1D, 0x4E, 0xD8) }, dark);
+            kpi_chip(ui, if thai { "แผน" } else { "Plan" }, format!("{plan_pct:.1}%"), fg_ink(), dark);
+            kpi_chip(ui, if thai { "จริง" } else { "Actual" }, format!("{actual_pct:.1}%"), if dark { Color32::from_rgb(0x60, 0xA5, 0xFA) } else { Color32::from_rgb(0x25, 0x63, 0xEB) }, dark);
 
             let var_col = if variance >= -0.05 {
-                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_OK }
             } else {
                 NERAMIT_RED
             };
@@ -160,7 +143,7 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
             );
 
             let spi_col = if spi >= 0.98 {
-                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_OK }
             } else if spi >= 0.85 {
                 NERAMIT_GOLD
             } else {
@@ -177,11 +160,9 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
             );
 
             let days_str = if days_left >= 0 {
-                if thai { format!("{} วัน", days_left) } else { format!("{}d", days_left) }
-            } else if thai {
-                format!("เลยกำหนด {} วัน", -days_left)
+                format!("{}d", days_left)
             } else {
-                format!("Overdue {}d", -days_left)
+                format!("-{}d", -days_left)
             };
             kpi_chip(
                 ui,
@@ -193,7 +174,7 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
 
             ui.separator();
 
-            // Responsive Table | Split | Gantt switcher (super handy on mobile/tablet portrait)
+            // Responsive Table | Split | Gantt switcher (Obsidian active pill)
             if matches!(app.view, View::Gantt | View::TrackingGantt) {
                 for (mode, lbl_th, lbl_en) in [(1u8, "ตาราง", "Table"), (0, "แบ่งครึ่ง", "Split"), (2, "Gantt", "Gantt")] {
                     let active = app.responsive_pane == mode;
@@ -203,16 +184,10 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
                                 RichText::new(if thai { lbl_th } else { lbl_en })
                                     .size(11.0)
                                     .strong()
-                                    .color(if active { Color32::WHITE } else { fg_ink() }),
+                                    .color(if active { theme::obsidian_ink() } else { fg_ink() }),
                             )
-                            .fill(if active {
-                                NERAMIT_FOREST
-                            } else if dark {
-                                Color32::from_rgb(0x28, 0x30, 0x3A)
-                            } else {
-                                Color32::WHITE
-                            })
-                            .stroke(Stroke::new(1.0, if active { NERAMIT_FOREST } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+                            .fill(if active { theme::obsidian() } else { theme::card_bg() })
+                            .stroke(Stroke::new(1.0, if active { theme::obsidian() } else { theme::border() }))
                             .corner_radius(5.0),
                         )
                         .clicked()
@@ -223,27 +198,15 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
                 ui.separator();
             }
 
-            let tm_lbl = if thai {
-                if app.touch_mode { "แท็บเล็ต: เปิด" } else { "โหมดแท็บเล็ต" }
-            } else if app.touch_mode {
-                "Touch: ON"
-            } else {
-                "Touch Mode"
-            };
+            let tm_lbl = if app.touch_mode { "Touch: ON" } else { "Touch" };
             let tm_btn = egui::Button::new(
                 RichText::new(tm_lbl)
-                    .size(11.5)
+                    .size(11.0)
                     .strong()
-                    .color(if app.touch_mode { Color32::WHITE } else { fg_ink() }),
+                    .color(if app.touch_mode { theme::obsidian_ink() } else { fg_ink() }),
             )
-            .fill(if app.touch_mode {
-                Color32::from_rgb(0x0D, 0x94, 0x88)
-            } else if dark {
-                Color32::from_rgb(0x28, 0x30, 0x3A)
-            } else {
-                Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0, if app.touch_mode { Color32::from_rgb(0x0D, 0x94, 0x88) } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+            .fill(if app.touch_mode { theme::obsidian() } else { theme::card_bg() })
+            .stroke(Stroke::new(1.0, if app.touch_mode { theme::obsidian() } else { theme::border() }))
             .corner_radius(5.0);
             if ui.add(tm_btn).clicked() {
                 app.touch_mode = !app.touch_mode;
@@ -253,57 +216,39 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
             }
 
             let qm_lbl = if thai {
-                if app.quick_ribbon_mode { "โหมดแถบเต็ม (Ribbon)" } else { "⚡ โหมดก่อสร้างด่วน" }
+                if app.quick_ribbon_mode { "Ribbon เต็ม" } else { "Quick Mode" }
             } else if app.quick_ribbon_mode {
                 "Classic Ribbon"
             } else {
-                "⚡ Quick Mode"
+                "Quick Mode"
             };
             let qm_btn = egui::Button::new(
                 RichText::new(qm_lbl)
-                    .size(11.5)
+                    .size(11.0)
                     .strong()
-                    .color(if app.quick_ribbon_mode { Color32::WHITE } else { fg_ink() }),
+                    .color(if app.quick_ribbon_mode { theme::obsidian_ink() } else { fg_ink() }),
             )
-            .fill(if app.quick_ribbon_mode {
-                NERAMIT_GOLD
-            } else if dark {
-                Color32::from_rgb(0x28, 0x30, 0x3A)
-            } else {
-                Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0, if app.quick_ribbon_mode { NERAMIT_GOLD } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+            .fill(if app.quick_ribbon_mode { theme::obsidian() } else { theme::card_bg() })
+            .stroke(Stroke::new(1.0, if app.quick_ribbon_mode { theme::obsidian() } else { theme::border() }))
             .corner_radius(5.0);
             if ui.add(qm_btn).clicked() {
                 app.quick_ribbon_mode = !app.quick_ribbon_mode;
             }
 
-            let insp_lbl = if thai {
-                if app.show_inspector { "ปิด Inspector ▸" } else { "◂ Inspector (แผงขวา)" }
-            } else if app.show_inspector {
-                "Hide Inspector ▸"
-            } else {
-                "◂ Inspector"
-            };
+            let insp_lbl = if app.show_inspector { "Inspector ✓" } else { "Inspector" };
             let insp_btn = egui::Button::new(
                 RichText::new(insp_lbl)
-                    .size(11.5)
+                    .size(11.0)
                     .strong()
-                    .color(if app.show_inspector { Color32::WHITE } else { fg_ink() }),
+                    .color(if app.show_inspector { theme::obsidian_ink() } else { fg_ink() }),
             )
-            .fill(if app.show_inspector {
-                NERAMIT_FOREST
-            } else if dark {
-                Color32::from_rgb(0x28, 0x30, 0x3A)
-            } else {
-                Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0, NERAMIT_FOREST))
+            .fill(if app.show_inspector { theme::obsidian() } else { theme::card_bg() })
+            .stroke(Stroke::new(1.0, if app.show_inspector { theme::obsidian() } else { theme::border() }))
             .corner_radius(5.0);
             if ui.add(insp_btn).clicked() {
                 app.show_inspector = !app.show_inspector;
             }
-            ui.add_space(8.0);
+            ui.add_space(10.0);
         });
     });
 }
@@ -967,3 +912,241 @@ pub fn export_mobile_snapshot_html(app: &App) -> String {
         cons_html = cons_html,
     )
 }
+
+/// Minimal Engineering CAD collapsible & side-swappable Tools Sidebar.
+pub fn left_tools_rail(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+    let thai = is_thai();
+    let rect = ui.max_rect();
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, theme::surface());
+    let edge_x = if app.swap_sidebars { rect.left() + 0.5 } else { rect.right() - 0.5 };
+    p.line_segment(
+        [egui::pos2(edge_x, rect.top()), egui::pos2(edge_x, rect.bottom())],
+        Stroke::new(1.0, theme::border()),
+    );
+
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(10, 10))
+        .show(ui, |ui| {
+            // Header row: TOOLS + Swap Side + Collapse
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if thai { "เครื่องมือ" } else { "TOOLS" }).font(theme::mono(10.5)).strong().color(muted_ink()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("×").size(12.0).color(muted_ink()))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE),
+                        )
+                        .on_hover_text(if thai { "ยุบแถบเครื่องมือ" } else { "Collapse Tools" })
+                        .clicked()
+                    {
+                        app.show_left_tools = false;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("⇄").size(11.5).color(muted_ink()))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE),
+                        )
+                        .on_hover_text(if thai { "สลับฝั่งซ้าย ↔ ขวา" } else { "Swap Left ↔ Right" })
+                        .clicked()
+                    {
+                        app.swap_sidebars = !app.swap_sidebars;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.separator();
+
+            egui::ScrollArea::vertical().id_salt("cad_tools_rail_scroll").show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+
+                let rail_btn = |ui: &mut Ui, label: &str, active: bool| -> bool {
+                    let fill = if active { theme::obsidian() } else { Color32::TRANSPARENT };
+                    let fg = if active { theme::obsidian_ink() } else { fg_ink() };
+                    let stroke = if active {
+                        Stroke::new(1.0, theme::obsidian())
+                    } else {
+                        Stroke::new(1.0, Color32::TRANSPARENT)
+                    };
+                    ui.add_sized(
+                        Vec2::new(ui.available_width(), 28.0),
+                        egui::Button::new(RichText::new(label).size(11.5).strong().color(fg))
+                            .fill(fill)
+                            .stroke(stroke)
+                            .corner_radius(5.0),
+                    )
+                    .clicked()
+                };
+
+                ui.add_space(4.0);
+                ui.label(RichText::new(if thai { "มุมมอง (VIEWS)" } else { "VIEWS" }).font(theme::mono(9.5)).color(muted_ink()));
+                if rail_btn(ui, if thai { "Gantt Chart" } else { "Gantt Chart" }, app.view == View::Gantt) {
+                    cmds.push(Cmd::View(View::Gantt));
+                }
+                if rail_btn(ui, if thai { "Tracking Gantt" } else { "Tracking Gantt" }, app.view == View::TrackingGantt) {
+                    cmds.push(Cmd::View(View::TrackingGantt));
+                }
+                if rail_btn(ui, if thai { "ตารางงาน (Sheet)" } else { "Task Sheet" }, app.view == View::TaskSheet) {
+                    cmds.push(Cmd::View(View::TaskSheet));
+                }
+                if rail_btn(ui, if thai { "ทรัพยากร (Crew)" } else { "Resources" }, app.view == View::ResourceSheet) {
+                    cmds.push(Cmd::View(View::ResourceSheet));
+                }
+                if rail_btn(ui, if thai { "ชุดรายงาน 4-Sheet" } else { "4-Sheet Pack" }, false) {
+                    app.cmd_export_4sheet_html();
+                }
+
+                ui.add_space(8.0);
+                ui.label(RichText::new(if thai { "ควบคุมงาน (CONTROL)" } else { "CONTROL" }).font(theme::mono(9.5)).color(muted_ink()));
+                if rail_btn(ui, if thai { "อัปเดต % งาน" } else { "Update Progress" }, false) {
+                    cmds.push(Cmd::UpdateTasks);
+                }
+                if rail_btn(ui, if thai { "อนุมัติวัสดุ (Submittals)" } else { "Submittals" }, false) {
+                    crate::submittals::open_submittals(app);
+                }
+                if rail_btn(ui, if thai { "เทียบ Baseline / S-Curve" } else { "Baseline & S-Curve" }, false) {
+                    crate::submittals::open_baseline_compare(app);
+                }
+                if rail_btn(ui, if thai { "งวดงาน & ใบเบิก IPC" } else { "Payments & IPC" }, false) {
+                    cmds.push(Cmd::Payments);
+                }
+                if rail_btn(ui, if thai { "บันทึกหน้างาน / EOT" } else { "Site Log & EOT" }, false) {
+                    crate::sitelog::open(app);
+                }
+
+                ui.add_space(8.0);
+                ui.label(RichText::new(if thai { "ส่งออก & แชร์" } else { "EXPORT & SHARE" }).font(theme::mono(9.5)).color(muted_ink()));
+                if rail_btn(ui, if thai { "ฟอร์มหน้างาน (.html)" } else { "Field Form (.html)" }, false) {
+                    let html = crate::field_update::export_field_form_html(&app.doc, app.status_instant().date(), thai);
+                    save_html_file(app, "Field-Update-Form.html", html);
+                }
+                if rail_btn(ui, if thai { "สรุปผู้บริหาร (.html)" } else { "Exec Snapshot" }, false) {
+                    let html = export_mobile_snapshot_html(app);
+                    save_html_file(app, "Executive-Mobile-Snapshot.html", html);
+                }
+                #[cfg(target_arch = "wasm32")]
+                if rail_btn(ui, if thai { "แชร์ลิงก์โปรเจกต์" } else { "Share URL Link" }, false) {
+                    app.cmd_copy_share_link();
+                }
+                if rail_btn(ui, if thai { "วันหยุดไทย 2568–73" } else { "Thai Holidays" }, false) {
+                    crate::thai_holidays::apply_to_project(app);
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                if rail_btn(ui, if thai { "คู่มือการใช้งาน (F1)" } else { "User Manual (F1)" }, app.show_manual) {
+                    app.show_manual = true;
+                }
+            });
+        });
+}
+
+/// Sleek Floating CAD Toolbar anchored over the white central Viewport (1px crisp border).
+pub fn floating_cad_toolbar(app: &mut App, ctx: &egui::Context, vp_rect: egui::Rect, cmds: &mut Vec<Cmd>) {
+    if vp_rect.width() < 260.0 || vp_rect.height() < 160.0 {
+        return;
+    }
+    let thai = is_thai();
+    let dark = theme::is_dark();
+    let pos = egui::pos2(vp_rect.center().x, vp_rect.bottom() - 46.0);
+
+    egui::Area::new(egui::Id::unique("floating_cad_toolbar"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme::card_bg())
+                .stroke(Stroke::new(1.0, theme::border()))
+                .corner_radius(8.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 4],
+                    blur: 16,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if dark { 110 } else { 22 }),
+                })
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+
+                        if matches!(app.view, View::Gantt | View::TrackingGantt) {
+                            for (mode, l_th, l_en) in [(1u8, "ตาราง", "Table"), (0, "แบ่งครึ่ง", "Split"), (2, "Gantt", "Gantt")] {
+                                let active = app.responsive_pane == mode;
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(if thai { l_th } else { l_en })
+                                                .size(11.0)
+                                                .strong()
+                                                .color(if active { theme::obsidian_ink() } else { fg_ink() }),
+                                        )
+                                        .fill(if active { theme::obsidian() } else { Color32::TRANSPARENT })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(5.0),
+                                    )
+                                    .clicked()
+                                {
+                                    app.responsive_pane = mode;
+                                }
+                            }
+                            ui.separator();
+                        }
+
+                        if ui
+                            .add(egui::Button::new(RichText::new("−").font(theme::mono(12.0)).color(fg_ink())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+                            .on_hover_text(if thai { "ซูมออก" } else { "Zoom Out" })
+                            .clicked()
+                        {
+                            cmds.push(Cmd::ZoomOut);
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("Fit").font(theme::mono(10.5)).color(muted_ink())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+                            .on_hover_text(if thai { "พอดีทั้งโครงการ" } else { "Entire Project" })
+                            .clicked()
+                        {
+                            cmds.push(Cmd::EntireProject);
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("+").font(theme::mono(12.0)).color(fg_ink())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+                            .on_hover_text(if thai { "ซูมเข้า" } else { "Zoom In" })
+                            .clicked()
+                        {
+                            cmds.push(Cmd::ZoomIn);
+                        }
+
+                        if vp_rect.width() > 480.0 {
+                            ui.separator();
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("⇄").size(12.0).color(if app.swap_sidebars { theme::obsidian_ink() } else { fg_ink() }))
+                                        .fill(if app.swap_sidebars { theme::obsidian() } else { Color32::TRANSPARENT })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(5.0),
+                                )
+                                .on_hover_text(if thai { "สลับฝั่งแถบเครื่องมือซ้าย ↔ ขวา" } else { "Swap Left ↔ Right Sidebars" })
+                                .clicked()
+                            {
+                                app.swap_sidebars = !app.swap_sidebars;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(if thai { "คู่มือ" } else { "Guide" }).size(11.0).strong().color(if app.show_manual { theme::obsidian_ink() } else { fg_ink() }))
+                                        .fill(if app.show_manual { theme::obsidian() } else { Color32::TRANSPARENT })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(5.0),
+                                )
+                                .on_hover_text("F1")
+                                .clicked()
+                            {
+                                app.show_manual = !app.show_manual;
+                            }
+                        }
+                    });
+                });
+        });
+}
+

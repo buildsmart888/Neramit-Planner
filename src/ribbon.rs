@@ -177,6 +177,8 @@ pub enum Cmd {
     InsertColumn(TCol),
     About,
     Shortcuts,
+    /// Help > User Manual (interactive step-by-step guide with screenshots)
+    UserManual,
     /// Help > Check for Updates
     CheckUpdates,
     /// Home / New page template (0 blank, 1 construction sample, 2 copy of existing, 10..13 Thai construction)
@@ -609,6 +611,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
         }
         Cmd::About => app.dialog = Some(Dialog::About),
         Cmd::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
+        Cmd::UserManual => app.show_manual = true,
         Cmd::CheckUpdates => {
             #[cfg(not(target_arch = "wasm32"))]
             crate::update::check(ctx);
@@ -675,8 +678,8 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
 // Layout and labels of the modern window
 // (title bar 48 px, tab row 30 px, ribbon 100 px; every ribbon group and control name in order).
 
-pub const TITLE_H: f32 = 40.0;
-pub const TABS_H: f32 = 30.0;
+pub const TITLE_H: f32 = 48.0;
+pub const TABS_H: f32 = 34.0;
 
 /// Height of the tab row.
 pub fn tabs_h() -> f32 {
@@ -775,14 +778,20 @@ pub fn title_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let ctx = ui.ctx().clone();
     let rect = ui.max_rect();
     let p = ui.painter().clone();
-    let classic = app.settings.classic_ui;
-    if classic {
-        theme::vgradient(&p, rect, theme::HEADER_TOP, theme::HEADER_MID);
-        // soft light falling from the brand corner
-        theme::hgradient(&p, Rect::from_min_size(rect.min, Vec2::new((rect.width() * 0.5).min(700.0), rect.height())), theme::white(18), Color32::TRANSPARENT);
-    } else {
-        p.rect_filled(rect, 0.0, theme::GREEN);
-    }
+    let dark = theme::is_dark();
+    let thai = crate::i18n::is_thai();
+    let ink = theme::text_color();
+    let muted = theme::text_dim();
+    let border = theme::border();
+    let hover = theme::hover_bg();
+
+    // Clean white / obsidian-dark 48px App Shell header with crisp 1px hairline bottom border
+    p.rect_filled(rect, 0.0, theme::bg());
+    p.line_segment(
+        [egui::pos2(rect.left(), rect.bottom() - 0.5), egui::pos2(rect.right(), rect.bottom() - 0.5)],
+        Stroke::new(1.0_f32, border),
+    );
+
     let drag = ui.interact(rect, ui.scope_id().with("titlebar"), Sense::click_and_drag());
     if drag.double_clicked() {
         let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -791,71 +800,172 @@ pub fn title_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 
-    // Brand: selected application icon + "Neramit Planner" wordmark.
+    // Brand: logo mark + "Neramit Planner" wordmark + CAD tag
     let cy = rect.center().y;
-    theme::paint_title_mark(&ctx, &p, Rect::from_center_size(egui::pos2(rect.left() + 22.0, cy), Vec2::splat(18.0)));
+    theme::paint_title_mark(&ctx, &p, Rect::from_center_size(egui::pos2(rect.left() + 22.0, cy), Vec2::splat(20.0)));
     let mut x = rect.left() + 40.0;
-    let brand = p.layout_no_wrap("Neramit Planner".to_string(), theme::bold(13.5), Color32::WHITE);
-    let w = brand.size().x;
-    p.galley(egui::pos2(x, cy - brand.size().y / 2.0), brand, Color32::WHITE);
-    x += w;
-    x += 16.0;
+    let brand = p.layout_no_wrap("Neramit Planner".to_string(), theme::bold(14.0), ink);
+    let bw = brand.size().x;
+    p.galley(egui::pos2(x, cy - brand.size().y / 2.0), brand, ink);
+    x += bw + 8.0;
+
+    // Subtle CAD version tag
+    if rect.width() > 640.0 {
+        let tag_r = Rect::from_min_size(egui::pos2(x, cy - 9.0), Vec2::new(36.0, 18.0));
+        p.rect_filled(tag_r, 4.0, theme::surface());
+        p.rect_stroke(tag_r, 4.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        p.text(tag_r.center(), Align2::CENTER_CENTER, "CAD", theme::mono(9.5), muted);
+        x += 44.0;
+    }
+
     let start_screen = app.backstage.is_some();
     if !start_screen {
-        // Quick Access Toolbar: Save, Undo ▾, Redo ▾, Customize ▾
-        p.line_segment([egui::pos2(x - 8.0, rect.top() + 12.0), egui::pos2(x - 8.0, rect.bottom() - 12.0)], Stroke::new(1.0_f32, theme::white(70)));
-        x += 2.0;
-        let items: [(&str, Option<Cmd>, bool, bool); 4] = [
-            ("Save (Ctrl+S)", Some(Cmd::Save), true, false),
-            ("Undo (Ctrl+Z)", Some(Cmd::Undo), app.can_undo(), true),
-            ("Redo (Ctrl+Y)", Some(Cmd::Redo), app.can_redo(), true),
-            ("Customize Quick Access Toolbar", None, true, false),
+        // Vertical 1px separator + Quick Access Toolbar (Save, Undo, Redo)
+        p.line_segment([egui::pos2(x, rect.top() + 13.0), egui::pos2(x, rect.bottom() - 13.0)], Stroke::new(1.0_f32, border));
+        x += 8.0;
+        let items: [(&str, &str, Option<Cmd>, bool); 3] = [
+            (if thai { "บันทึก" } else { "Save" }, "Save (Ctrl+S)", Some(Cmd::Save), true),
+            ("↶", "Undo (Ctrl+Z)", Some(Cmd::Undo), app.can_undo()),
+            ("↷", "Redo (Ctrl+Y)", Some(Cmd::Redo), app.can_redo()),
         ];
-        for (k, (tip, cmd, enabled, caret)) in items.into_iter().enumerate() {
-            let w = if caret { 36.0 } else { 28.0 };
-            let r = Rect::from_min_size(egui::pos2(x, rect.top() + 7.0), Vec2::new(w, rect.height() - 14.0));
+        for (k, (lbl, tip, cmd, enabled)) in items.into_iter().enumerate() {
+            let w = if k == 0 { 52.0 } else { 28.0 };
+            let r = Rect::from_min_size(egui::pos2(x, cy - 13.0), Vec2::new(w, 26.0));
             let resp = ui.interact(r, ui.scope_id().with(("qat", k)), Sense::click()).on_hover_text(tr(tip));
             if resp.hovered() && enabled {
-                p.rect_filled(r, 5.0, theme::white(if resp.is_pointer_button_down_on() { 60 } else { 40 }));
+                p.rect_filled(r, 5.0, hover);
+                p.rect_stroke(r, 5.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
             }
-            let ir = Rect::from_center_size(egui::pos2(r.left() + 14.0, r.center().y), Vec2::splat(16.0));
-            match k {
-                0 => paint_save_white(&p, ir),
-                1 => paint_icon(&p, ir, Icon::Undo, enabled),
-                2 => paint_icon(&p, ir, Icon::Redo, enabled),
-                _ => {
-                    p.line_segment([ir.left_center() + Vec2::new(4.0, -3.0), ir.right_center() + Vec2::new(-4.0, -3.0)], Stroke::new(1.0_f32, Color32::WHITE));
-                    white_caret(&p, ir.center() + Vec2::new(0.0, 3.0));
-                }
-            }
-            if caret {
-                white_caret(&p, egui::pos2(r.right() - 7.0, r.center().y));
-            }
+            let tc = if enabled { ink } else { theme::DISABLED };
+            p.text(r.center(), Align2::CENTER_CENTER, lbl, if k == 0 { FontId::proportional(11.5) } else { FontId::proportional(14.0) }, tc);
             if resp.clicked() && enabled {
                 if let Some(c) = cmd {
                     cmds.push(c);
                 }
             }
-            x += w + 2.0;
+            x += w + 4.0;
         }
-        x += 12.0;
+        x += 8.0;
     }
 
-    // document title, centred like Office, with state badges
-    if !(start_screen && app.path.is_none() && app.doc.tasks.is_empty()) {
-        let mut g = p.layout_no_wrap(crate::thai::shape(&app.window_caption(app.win_num)).to_string(), FontId::proportional(12.5), Color32::WHITE);
+    // Right-side Minimal CAD Header Controls (Guide, Theme, Language, Panel Collapse/Swap)
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut rx = rect.right() - 46.0 * 3.0 - 10.0;
+    #[cfg(target_arch = "wasm32")]
+    let mut rx = rect.right() - 12.0;
+
+    // 1) TH / EN language pill
+    {
+        let w = 36.0;
+        rx -= w;
+        let r = Rect::from_min_size(egui::pos2(rx, cy - 13.0), Vec2::new(w, 26.0));
+        let resp = ui.interact(r, ui.scope_id().with("hdr_lang"), Sense::click()).on_hover_text(if thai { "Switch to English" } else { "สลับเป็นภาษาไทย" });
+        p.rect_filled(r, 5.0, if resp.hovered() { hover } else { theme::surface() });
+        p.rect_stroke(r, 5.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, if thai { "TH" } else { "EN" }, theme::mono(10.5), ink);
+        if resp.clicked() {
+            cmds.push(Cmd::SetLanguage(if thai { 0 } else { 1 }));
+        }
+        rx -= 6.0;
+    }
+
+    // 2) Light / Dark toggle pill
+    {
+        let w = 30.0;
+        rx -= w;
+        let r = Rect::from_min_size(egui::pos2(rx, cy - 13.0), Vec2::new(w, 26.0));
+        let resp = ui.interact(r, ui.scope_id().with("hdr_theme"), Sense::click()).on_hover_text(if dark {
+            if thai { "สลับเป็นธีมสว่าง (Light CAD)" } else { "Switch to Light CAD" }
+        } else {
+            if thai { "สลับเป็นธีมมืด (Dark CAD)" } else { "Switch to Dark CAD" }
+        });
+        p.rect_filled(r, 5.0, if resp.hovered() { hover } else { theme::surface() });
+        p.rect_stroke(r, 5.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, if dark { "☀" } else { "☾" }, FontId::proportional(13.0), ink);
+        if resp.clicked() {
+            app.settings.dark_mode = !app.settings.dark_mode;
+            app.settings.save();
+        }
+        rx -= 6.0;
+    }
+
+    // 3) Interactive User Manual (Obsidian primary button!)
+    {
+        let lbl = if thai { "คู่มือ" } else { "Guide" };
+        let w = if thai { 58.0 } else { 62.0 };
+        rx -= w;
+        let r = Rect::from_min_size(egui::pos2(rx, cy - 13.0), Vec2::new(w, 26.0));
+        let resp = ui.interact(r, ui.scope_id().with("hdr_manual"), Sense::click()).on_hover_text(if thai {
+            "เปิดคู่มือการใช้งานแบบละเอียด พร้อมภาพขั้นตอน (F1)"
+        } else {
+            "Open Step-by-Step Illustrated User Manual (F1)"
+        });
+        let bg = if app.show_manual || resp.hovered() { theme::obsidian() } else { theme::surface() };
+        let fg = if app.show_manual || resp.hovered() { theme::obsidian_ink() } else { ink };
+        p.rect_filled(r, 5.0, bg);
+        p.rect_stroke(r, 5.0, Stroke::new(1.0, if app.show_manual { theme::obsidian() } else { border }), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, lbl, theme::bold(11.5), fg);
+        if resp.clicked() {
+            app.show_manual = !app.show_manual;
+        }
+        rx -= 8.0;
+    }
+
+    // 4) Collapsible & Swappable Left/Right Sidebar controls (when in workspace & width permits)
+    if !start_screen && rect.width() > 540.0 {
+        // Right Inspector toggle
+        let r_insp = Rect::from_min_size(egui::pos2(rx - 28.0, cy - 13.0), Vec2::new(28.0, 26.0));
+        let resp_i = ui.interact(r_insp, ui.scope_id().with("hdr_insp"), Sense::click()).on_hover_text(if thai { "ยุบ/ขยายแผง Inspector" } else { "Toggle Inspector Sidebar" });
+        let bg_i = if app.show_inspector { theme::obsidian() } else if resp_i.hovered() { hover } else { theme::surface() };
+        let fg_i = if app.show_inspector { theme::obsidian_ink() } else { ink };
+        p.rect_filled(r_insp, 5.0, bg_i);
+        p.rect_stroke(r_insp, 5.0, Stroke::new(1.0, if app.show_inspector { theme::obsidian() } else { border }), egui::StrokeKind::Inside);
+        p.text(r_insp.center(), Align2::CENTER_CENTER, "◨", FontId::proportional(13.0), fg_i);
+        if resp_i.clicked() {
+            app.show_inspector = !app.show_inspector;
+        }
+        rx -= 32.0;
+
+        // Swap Left <-> Right Sidebars
+        let r_swap = Rect::from_min_size(egui::pos2(rx - 28.0, cy - 13.0), Vec2::new(28.0, 26.0));
+        let resp_s = ui.interact(r_swap, ui.scope_id().with("hdr_swap"), Sense::click()).on_hover_text(if thai { "สลับฝั่งแถบเครื่องมือซ้าย ↔ ขวา" } else { "Swap Left ↔ Right Sidebars" });
+        let bg_s = if app.swap_sidebars { theme::obsidian() } else if resp_s.hovered() { hover } else { theme::surface() };
+        let fg_s = if app.swap_sidebars { theme::obsidian_ink() } else { ink };
+        p.rect_filled(r_swap, 5.0, bg_s);
+        p.rect_stroke(r_swap, 5.0, Stroke::new(1.0, if app.swap_sidebars { theme::obsidian() } else { border }), egui::StrokeKind::Inside);
+        p.text(r_swap.center(), Align2::CENTER_CENTER, "⇄", FontId::proportional(13.0), fg_s);
+        if resp_s.clicked() {
+            app.swap_sidebars = !app.swap_sidebars;
+        }
+        rx -= 32.0;
+
+        // Left Tools toggle
+        let r_left = Rect::from_min_size(egui::pos2(rx - 28.0, cy - 13.0), Vec2::new(28.0, 26.0));
+        let resp_l = ui.interact(r_left, ui.scope_id().with("hdr_left"), Sense::click()).on_hover_text(if thai { "ยุบ/ขยายแถบเครื่องมือด้านข้าง" } else { "Toggle Tools Sidebar" });
+        let bg_l = if app.show_left_tools { theme::obsidian() } else if resp_l.hovered() { hover } else { theme::surface() };
+        let fg_l = if app.show_left_tools { theme::obsidian_ink() } else { ink };
+        p.rect_filled(r_left, 5.0, bg_l);
+        p.rect_stroke(r_left, 5.0, Stroke::new(1.0, if app.show_left_tools { theme::obsidian() } else { border }), egui::StrokeKind::Inside);
+        p.text(r_left.center(), Align2::CENTER_CENTER, "◧", FontId::proportional(13.0), fg_l);
+        if resp_l.clicked() {
+            app.show_left_tools = !app.show_left_tools;
+        }
+        rx -= 36.0;
+    }
+
+    // Document title centered cleanly between left controls and right controls
+    if !(start_screen && app.path.is_none() && app.doc.tasks.is_empty()) && rx > x + 60.0 {
+        let mut g = p.layout_no_wrap(crate::thai::shape(&app.window_caption(app.win_num)).to_string(), FontId::proportional(12.5), ink);
         let mut badges: Vec<(std::sync::Arc<egui::Galley>, bool)> = Vec::new();
         if app.compat_mode() {
-            badges.push((p.layout_no_wrap(tr("Compatibility Mode").to_string(), FontId::proportional(11.0), Color32::WHITE), false));
+            badges.push((p.layout_no_wrap(tr("Compatibility Mode").to_string(), FontId::proportional(10.5), muted), false));
         }
-        let badge_w = |b: &(std::sync::Arc<egui::Galley>, bool)| b.0.size().x + 20.0 + if b.1 { 17.0 } else { 0.0 };
+        let badge_w = |b: &(std::sync::Arc<egui::Galley>, bool)| b.0.size().x + 18.0;
         let dirty = app.dirty;
         let left_limit = x;
-        let right_limit = rect.right() - 46.0 * 3.0 - 96.0;
+        let right_limit = rx - 8.0;
         let extras = if dirty { 14.0 } else { 0.0 } + badges.iter().map(|b| badge_w(b) + 8.0).sum::<f32>();
         if g.size().x + extras > right_limit - left_limit {
-            // shorten a long file name ("Master Schedule HMT_Re...mpp") instead of clipping it
-            // mid-glyph, so the badges stay visible
             let name = app.window_caption(app.win_num);
             let (stem, ext) = match name.rfind('.') {
                 Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
@@ -866,7 +976,7 @@ pub fn title_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             while n > 4 {
                 n -= 1;
                 let short = format!("{}...{}", chars[..n].iter().collect::<String>().trim_end(), ext.trim_start_matches('.'));
-                g = p.layout_no_wrap(crate::thai::shape(&short).to_string(), FontId::proportional(12.5), Color32::WHITE);
+                g = p.layout_no_wrap(crate::thai::shape(&short).to_string(), FontId::proportional(12.5), ink);
                 if g.size().x + extras <= right_limit - left_limit {
                     break;
                 }
@@ -879,29 +989,20 @@ pub fn title_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         }
         let clip = p.with_clip_rect(Rect::from_min_max(egui::pos2(left_limit, rect.top()), egui::pos2(right_limit.max(left_limit), rect.bottom())));
         let gw = g.size().x;
-        clip.galley(egui::pos2(tx, cy - g.size().y / 2.0), g, Color32::WHITE);
+        clip.galley(egui::pos2(tx, cy - g.size().y / 2.0), g, ink);
         tx += gw;
         if dirty {
-            // unsaved changes
             clip.circle_filled(egui::pos2(tx + 8.0, cy + 0.5), 3.0, theme::GOLD);
             tx += 14.0;
         }
         for b in badges {
             tx += 8.0;
             let w = badge_w(&b);
-            let br = Rect::from_min_size(egui::pos2(tx, cy - 10.0), Vec2::new(w, 20.0));
-            clip.rect_filled(br, 10.0, theme::white(36));
-            clip.rect_stroke(br, 10.0, Stroke::new(1.0_f32, theme::white(40)), egui::StrokeKind::Inside);
-            let mut lx = br.left() + 10.0;
-            if b.1 {
-                // eye: viewing only
-                let c = egui::pos2(lx + 6.0, cy);
-                clip.add(egui::Shape::ellipse_stroke(c, Vec2::new(6.0, 3.6), Stroke::new(1.2_f32, Color32::WHITE)));
-                clip.circle_filled(c, 1.8, Color32::WHITE);
-                lx += 17.0;
-            }
+            let br = Rect::from_min_size(egui::pos2(tx, cy - 9.5), Vec2::new(w, 19.0));
+            clip.rect_filled(br, 9.5, theme::surface());
+            clip.rect_stroke(br, 9.5, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
             let h = b.0.size().y;
-            clip.galley(egui::pos2(lx, cy - h / 2.0), b.0, Color32::WHITE);
+            clip.galley(egui::pos2(br.left() + 9.0, cy - h / 2.0), b.0, muted);
             tx += w;
         }
     }
@@ -996,18 +1097,22 @@ const TABS: [(RibbonTab, &str); 7] = [
 pub fn tab_row(app: &mut App, ui: &mut Ui) {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
-    let classic = app.settings.classic_ui;
-    if classic {
-        theme::vgradient(&p, rect, theme::HEADER_MID, theme::HEADER_BOTTOM);
-    } else {
-        p.rect_filled(rect, 0.0, theme::tab_row_bg());
-    }
+    let ink = theme::text_color();
+    let muted = theme::text_dim();
+    let border = theme::border();
+    let hover = theme::hover_bg();
+    let obsidian = theme::obsidian();
+
+    p.rect_filled(rect, 0.0, theme::tab_row_bg());
+    p.line_segment(
+        [egui::pos2(rect.left(), rect.bottom() - 0.5), egui::pos2(rect.right(), rect.bottom() - 0.5)],
+        Stroke::new(1.0_f32, border),
+    );
+
     let font = FontId::proportional(12.5);
-    let mut x = rect.left() + 8.0;
-    // "File" is an ordinary tab label in the modern look
+    let mut x = rect.left() + 12.0;
     let mut tabs: Vec<(Option<RibbonTab>, &str)> = vec![(None, "File")];
     for (t, l) in TABS {
-        // the contextual "Format" tab only exists for the Gantt view
         if t == RibbonTab::Format && !app.view.is_gantt() {
             continue;
         }
@@ -1016,35 +1121,35 @@ pub fn tab_row(app: &mut App, ui: &mut Ui) {
     for (tab, label) in tabs {
         let contextual = tab == Some(RibbonTab::Format);
         let shown = tr(label);
-        let g = ui.painter().layout_no_wrap(shown.to_string(), font.clone(), theme::TEXT);
-        let w = g.size().x + 20.0;
-        let r = Rect::from_min_size(egui::pos2(x, rect.top() + 1.0), Vec2::new(w, rect.height() - 2.0));
-        let ty = 1.0;
+        let g = ui.painter().layout_no_wrap(shown.to_string(), font.clone(), ink);
+        let w = g.size().x + 22.0;
+        let r = Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), Vec2::new(w, rect.height() - 3.0));
         let resp = ui.interact(r, ui.scope_id().with(("tab", label)), Sense::click());
         let active = tab.is_some() && tab == Some(app.tab) && !app.ribbon_collapsed;
-        if classic {
-            // white tab labels on the green header; the active tab is a light sheet with rounded
-            // top corners joined to the ribbon
-            let sheet = Rect::from_min_max(egui::pos2(r.left(), rect.top() + 3.0), egui::pos2(r.right(), rect.bottom() + 1.0));
-            if active {
-                p.rect_filled(sheet, theme::TAB_TOP, theme::CLASSIC_RIBBON_BG);
-                p.text(r.center() + Vec2::new(0.0, ty), Align2::CENTER_CENTER, shown, theme::bold(12.5), theme::HEADER_INK);
-            } else {
-                if resp.hovered() {
-                    p.rect_filled(sheet, theme::TAB_TOP, theme::white(if resp.is_pointer_button_down_on() { 54 } else { 36 }));
-                }
-                p.text(r.center() + Vec2::new(0.0, ty), Align2::CENTER_CENTER, shown, font.clone(), Color32::WHITE);
-            }
+
+        if resp.hovered() && !active {
+            p.rect_filled(r.shrink2(Vec2::new(2.0, 3.0)), 5.0, hover);
+        }
+        let color = if active {
+            ink
+        } else if contextual {
+            if theme::is_dark() { Color32::from_rgb(0x60, 0xA5, 0xFA) } else { Color32::from_rgb(0x1D, 0x4E, 0xD8) }
         } else {
-            if resp.hovered() {
-                p.rect_filled(r.shrink2(Vec2::new(2.0, 2.0)), 3.0, theme::HOVER_BG);
-            }
-            let color = if contextual { theme::ACCENT } else { theme::TEXT };
-            p.text(r.center(), Align2::CENTER_CENTER, shown, if active { theme::bold(12.5) } else { font.clone() }, color);
-            if active {
-                let ul = Rect::from_center_size(egui::pos2(r.center().x, r.bottom() - 2.0), Vec2::new(g.size().x.min(w - 12.0), 3.0));
-                p.rect_filled(ul, 1.5, theme::ACCENT);
-            }
+            muted
+        };
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            shown,
+            if active { theme::bold(12.5) } else { font.clone() },
+            color,
+        );
+        if active {
+            let ul = Rect::from_min_max(
+                egui::pos2(r.left() + 8.0, rect.bottom() - 2.5),
+                egui::pos2(r.right() - 8.0, rect.bottom()),
+            );
+            p.rect_filled(ul, 1.0, obsidian);
         }
         if resp.clicked() {
             match tab {
@@ -1331,7 +1436,7 @@ fn tab_spec(app: &App) -> Vec<(&'static str, Vec<It>)> {
             ("Macros", vec![It::L { label: "Macros", cmd: None, menu: Some("macros"), on: app.recording.is_some(), enabled: true }]),
         ],
         RibbonTab::Help => vec![
-            ("Help", vec![l("Help", Some(Cmd::Shortcuts), true), l("About", Some(Cmd::About), true), l("Check for\nUpdates", Some(Cmd::CheckUpdates), true), l("AI\nAssistants", Some(Cmd::Options(crate::fmt_dialogs::AI_PAGE)), true)]),
+            ("Help", vec![l("User\nManual", Some(Cmd::UserManual), true), l("Help", Some(Cmd::Shortcuts), true), l("About", Some(Cmd::About), true), l("Check for\nUpdates", Some(Cmd::CheckUpdates), true), l("AI\nAssistants", Some(Cmd::Options(crate::fmt_dialogs::AI_PAGE)), true)]),
             ("Language", vec![lm("Language", "language", true)]),
         ],
         RibbonTab::Format => vec![

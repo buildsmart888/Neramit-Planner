@@ -3,46 +3,44 @@
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use std::sync::Arc;
 
-pub const GREEN: Color32 = Color32::from_rgb(0x14, 0x7A, 0x42);
-pub const GREEN_LIGHT: Color32 = Color32::from_rgb(0xD7, 0xEB, 0xDF);
+// Light / Minimal Engineering CAD palette (Movastruct / Notion / Linear inspired)
+pub const GREEN: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A); // Obsidian primary accent
+pub const GREEN_LIGHT: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9); // Subtle slate tint
 pub const RIBBON_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-pub const RIBBON_BORDER: Color32 = Color32::from_rgb(0xD1, 0xD1, 0xD1);
-pub const HOVER_BG: Color32 = Color32::from_rgb(0xEB, 0xEB, 0xEB);
-pub const PRESSED_BG: Color32 = Color32::from_rgb(0xDD, 0xDD, 0xDD);
-pub const TEXT: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0x66, 0x66, 0x66);
-pub const DISABLED: Color32 = Color32::from_rgb(0xA6, 0xA6, 0xA6);
-pub const GRID_LINE: Color32 = Color32::from_rgb(0xDA, 0xDA, 0xDA);
-pub const HEADER_BG: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
-pub const CELL_SEL_BORDER: Color32 = Color32::from_rgb(0x2E, 0x77, 0x32);
-pub const BAR_FILL: Color32 = Color32::from_rgb(0x8C, 0xB4, 0xE6);
-pub const SUMMARY: Color32 = Color32::from_rgb(0x40, 0x40, 0x40);
-pub const LINK: Color32 = Color32::from_rgb(0x2F, 0x5F, 0x9E);
-pub const TODAY: Color32 = Color32::from_rgb(0x8B, 0xBF, 0x8A);
+pub const RIBBON_BORDER: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const HOVER_BG: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const PRESSED_BG: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const TEXT: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
+pub const DISABLED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+pub const GRID_LINE: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const HEADER_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const CELL_SEL_BORDER: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const BAR_FILL: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
+pub const SUMMARY: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const LINK: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+pub const TODAY: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
 pub const TIMELINE_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-pub const TIMELINE_BAR: Color32 = Color32::from_rgb(0xDE, 0xEA, 0xF6);
-/// Modern chrome
-pub const TAB_ROW: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
-pub const ACCENT: Color32 = Color32::from_rgb(0x0F, 0x70, 0x3B);
-pub const STATUS_BG: Color32 = Color32::from_rgb(0xF5, 0xF5, 0xF5);
-pub const NAV_BG: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
-pub const BACKSTAGE_NAV: Color32 = Color32::from_rgb(0xE4, 0xE4, 0xEA);
-pub const CONTENT_BG: Color32 = Color32::from_rgb(0xF5, 0xF5, 0xF5);
-pub const TIMELINE_TASK: Color32 = Color32::from_rgb(0x9D, 0xC3, 0xE6);
-/// Classic ("Colorful") chrome:
-/// green title bar and tab row, white selected tab, flat light-gray ribbon body.
-pub const CLASSIC_GREEN: Color32 = Color32::from_rgb(0x2E, 0x77, 0x32);
-/// Header (title bar + tab row): a continuous green gradient in the application's brand palette.
-pub const HEADER_TOP: Color32 = Color32::from_rgb(0x19, 0x5A, 0x28);
-pub const HEADER_MID: Color32 = Color32::from_rgb(0x20, 0x69, 0x2F);
-pub const HEADER_BOTTOM: Color32 = Color32::from_rgb(0x27, 0x77, 0x36);
-/// Text of the active tab (on the light ribbon sheet).
-pub const HEADER_INK: Color32 = Color32::from_rgb(0x1A, 0x5E, 0x2A);
-pub const GOLD: Color32 = Color32::from_rgb(0xF5, 0xB8, 0x3D);
+pub const TIMELINE_BAR: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+/// Minimal CAD chrome
+pub const TAB_ROW: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const ACCENT: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const STATUS_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const NAV_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const BACKSTAGE_NAV: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const CONTENT_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const TIMELINE_TASK: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+/// Header tokens (Minimal white/slate CAD header)
+pub const CLASSIC_GREEN: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const HEADER_TOP: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const HEADER_MID: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+pub const HEADER_BOTTOM: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const HEADER_INK: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const GOLD: Color32 = Color32::from_rgb(0xD9, 0x77, 0x06);
 /// Rounded top corners of a tab sheet.
 pub const TAB_TOP: egui::CornerRadius = egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 };
 
-/// Translucent white for overlays on the green header (hover, pills, badges).
+/// Translucent white for overlays.
 pub fn white(alpha: u8) -> Color32 {
     Color32::from_white_alpha(alpha)
 }
@@ -67,45 +65,44 @@ fn gradient(p: &Painter, r: Rect, [lt, rt, lb, rb]: [Color32; 4]) {
     m.add_triangle(1, 3, 2);
     p.add(Shape::mesh(m));
 }
-/// Ribbon: light sheet (also the active tab) fading slightly towards its bottom edge.
-pub const CLASSIC_RIBBON_BG: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xF7);
-pub const CLASSIC_RIBBON_BOTTOM: Color32 = Color32::from_rgb(0xEF, 0xF1, 0xEF);
-/// Ribbon controls: brand-green hover, pressed and checked states.
-pub const RIBBON_HOVER: Color32 = Color32::from_rgb(0xE2, 0xF0, 0xE5);
-pub const RIBBON_CHECKED: Color32 = Color32::from_rgb(0xCF, 0xE7, 0xD5);
-pub const RIBBON_CHECKED_EDGE: Color32 = Color32::from_rgb(0x86, 0xC2, 0x93);
-pub const BRAND_GREEN: Color32 = Color32::from_rgb(0x2B, 0x82, 0x38);
-/// The sheet header: light grey titles,
-/// the selected column darker with a green rule, grey separators, grey title text.
-pub const SHEET_HEAD_BG: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
-pub const SHEET_HEAD_SEL: Color32 = Color32::from_rgb(0xD2, 0xD2, 0xD2);
-pub const SHEET_HEAD_SEP: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD4);
-pub const SHEET_HEAD_SEP_SEL: Color32 = Color32::from_rgb(0xB8, 0xB8, 0xB8);
-pub const SHEET_HEAD_BOTTOM: Color32 = Color32::from_rgb(0xAB, 0xAB, 0xAB);
-/// selected row with one selected cell: its ID cell and row edges (MPP)
-pub const SHEET_ID_SEL: Color32 = Color32::from_rgb(0xD1, 0xD1, 0xD1);
-pub const SHEET_ID_SEL_LINE: Color32 = Color32::from_rgb(0xC1, 0xC1, 0xC1);
-pub const SHEET_SEL_ROW_LINE: Color32 = Color32::from_rgb(0x78, 0x77, 0x78);
-/// the vertical view-name bar: the standard horizontal gradient (25 px) and green label
+/// Ribbon: crisp #f8fafc engineering sheet.
+pub const CLASSIC_RIBBON_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const CLASSIC_RIBBON_BOTTOM: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+/// Ribbon controls: slate hover, pressed and obsidian-tinted checked states.
+pub const RIBBON_HOVER: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const RIBBON_CHECKED: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const RIBBON_CHECKED_EDGE: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+pub const BRAND_GREEN: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+/// The sheet header: crisp #f8fafc background, 1px #e2e8f0 hairlines, #475569 text.
+pub const SHEET_HEAD_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+pub const SHEET_HEAD_SEL: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const SHEET_HEAD_SEP: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const SHEET_HEAD_SEP_SEL: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
+pub const SHEET_HEAD_BOTTOM: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+/// selected row with one selected cell
+pub const SHEET_ID_SEL: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const SHEET_ID_SEL_LINE: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
+pub const SHEET_SEL_ROW_LINE: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+/// the vertical view-name bar: clean #f8fafc rail
 pub const SHEET_VIEW_BAR: [u8; 25] = [
-    0xD1, 0xD3, 0xD5, 0xD7, 0xD8, 0xDA, 0xDB, 0xDC, 0xDF, 0xE0, 0xE0, 0xE1, 0xE1, 0xE1, 0xE2, 0xE2, 0xE3, 0xE3, 0xE3, 0xE3, 0xE3, 0xE4, 0xE4, 0xE4, 0xE4,
+    0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8,
 ];
-pub const SHEET_VIEW_LABEL: Color32 = Color32::from_rgb(0x2F, 0x6F, 0x2D);
-/// the sheet / chart divider (5 px)
-pub const SHEET_SPLIT_EDGE: Color32 = Color32::from_rgb(0xBF, 0xBF, 0xBF);
-pub const SHEET_HEAD_TEXT: Color32 = Color32::from_rgb(0x5E, 0x63, 0x6A);
-pub const SHEET_ID_EDGE: Color32 = Color32::from_rgb(0xAB, 0xAB, 0xAB);
-/// The standard link lines: critical red, others blue.
-pub const SHEET_LINK: Color32 = Color32::from_rgb(0x26, 0x7C, 0xD3);
-pub const SHEET_LINK_CRIT: Color32 = Color32::from_rgb(0xDD, 0x24, 0x21);
-pub const CLASSIC_RIBBON_EDGE: Color32 = Color32::from_rgb(0xD2, 0xD2, 0xD2);
-pub const CLASSIC_STATUS_BG: Color32 = Color32::from_rgb(0xF3, 0xF3, 0xF3);
-/// column header row of the sheet in the classic look (timescale tiers stay #E6E6E6)
-pub const SHEET_HEADER_CLASSIC: Color32 = Color32::from_rgb(0xD2, 0xD2, 0xD2);
-/// Selected row in the sheet (gray band) and the green lines above / below it that cross the chart.
-pub const ROW_SEL_CLASSIC: Color32 = Color32::from_rgb(0xC6, 0xC6, 0xC6);
-pub const ROW_SEL_ID: Color32 = Color32::from_rgb(0xD2, 0xD2, 0xD2);
-pub const ROW_SEL_LINE: Color32 = Color32::from_rgb(0x2E, 0x77, 0x32);
+pub const SHEET_VIEW_LABEL: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+/// the sheet / chart divider (1px crisp edge)
+pub const SHEET_SPLIT_EDGE: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const SHEET_HEAD_TEXT: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+pub const SHEET_ID_EDGE: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+/// The standard link lines: critical red, others engineering slate-blue.
+pub const SHEET_LINK: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
+pub const SHEET_LINK_CRIT: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
+pub const CLASSIC_RIBBON_EDGE: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const CLASSIC_STATUS_BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+/// column header row of the sheet
+pub const SHEET_HEADER_CLASSIC: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+/// Selected row in the sheet and crisp Obsidian indicator lines.
+pub const ROW_SEL_CLASSIC: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
+pub const ROW_SEL_ID: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const ROW_SEL_LINE: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
 
 pub fn rgb(c: crate::format::Rgb) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -671,17 +668,24 @@ pub fn install_fonts(ctx: &egui::Context) {
         s.visuals = egui::Visuals::light();
         s.visuals.panel_fill = Color32::WHITE;
         s.visuals.window_fill = Color32::WHITE;
-        // Windows controls have a border: text boxes, buttons, combo boxes and check boxes would
-        // otherwise vanish on the white dialogs (menus clear it again for their items)
-        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xB4, 0xB8, 0xB4));
-        s.visuals.selection.bg_fill = GREEN_LIGHT;
-        s.visuals.selection.stroke = Stroke::new(1.0_f32, GREEN);
+        s.visuals.extreme_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+        s.visuals.faint_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+        s.visuals.override_text_color = Some(TEXT);
+        s.visuals.widgets.inactive.bg_fill = Color32::WHITE;
+        s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xE2, 0xE8, 0xF0));
+        s.visuals.widgets.hovered.bg_fill = HOVER_BG;
         s.visuals.widgets.hovered.weak_bg_fill = HOVER_BG;
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xCB, 0xD5, 0xE1));
+        s.visuals.widgets.active.bg_fill = PRESSED_BG;
         s.visuals.widgets.active.weak_bg_fill = PRESSED_BG;
-        s.visuals.window_corner_radius = egui::CornerRadius::same(2);
-        s.visuals.menu_corner_radius = egui::CornerRadius::same(2);
-        s.spacing.button_padding = Vec2::new(8.0, 3.0);
-        s.spacing.item_spacing = Vec2::new(6.0, 4.0);
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, TEXT);
+        s.visuals.selection.bg_fill = Color32::from_rgb(0x0F, 0x17, 0x2A);
+        s.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        s.visuals.window_corner_radius = egui::CornerRadius::same(8);
+        s.visuals.menu_corner_radius = egui::CornerRadius::same(6);
+        s.spacing.button_padding = Vec2::new(9.0, 4.0);
+        s.spacing.item_spacing = Vec2::new(6.0, 5.0);
     });
     apply_theme(ctx, is_dark());
 }
@@ -692,87 +696,133 @@ pub fn is_dark() -> bool {
     DARK_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Adaptive UI colors (Light / Dark Mode).
+/// Adaptive Minimal Engineering CAD colors (Light / Dark Mode).
 pub fn bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x1E, 0x22, 0x26) } else { TIMELINE_BG }
+    if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::WHITE }
 }
 pub fn surface() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x25, 0x2A, 0x30) } else { Color32::from_rgb(0xF3, 0xF4, 0xF3) }
+    if is_dark() { Color32::from_rgb(0x0B, 0x0F, 0x19) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
 }
 pub fn card_bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x2B, 0x31, 0x39) } else { Color32::WHITE }
+    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::WHITE }
 }
 pub fn tab_row_bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x20, 0x25, 0x2B) } else { TAB_ROW }
+    if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::WHITE }
 }
 pub fn header_bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x2C, 0x32, 0x3A) } else { HEADER_BG }
+    if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
 }
 pub fn text_color() -> Color32 {
-    if is_dark() { Color32::from_rgb(0xE6, 0xEC, 0xF2) } else { TEXT }
+    if is_dark() { Color32::from_rgb(0xF8, 0xFA, 0xFC) } else { Color32::from_rgb(0x0F, 0x17, 0x2A) }
 }
 pub fn text_dim() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x9A, 0xA5, 0xB4) } else { TEXT_DIM }
+    if is_dark() { Color32::from_rgb(0x94, 0xA3, 0xB8) } else { Color32::from_rgb(0x64, 0x74, 0x8B) }
+}
+pub fn border() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xE2, 0xE8, 0xF0) }
+}
+pub fn border_strong() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x33, 0x41, 0x55) } else { Color32::from_rgb(0xCB, 0xD5, 0xE1) }
+}
+pub fn hover_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) }
+}
+pub fn obsidian() -> Color32 {
+    if is_dark() { Color32::from_rgb(0xF8, 0xFA, 0xFC) } else { Color32::from_rgb(0x0F, 0x17, 0x2A) }
+}
+pub fn obsidian_ink() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::WHITE }
 }
 pub fn accent() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x3D, 0xB8, 0x6F) } else { GREEN }
+    obsidian()
+}
+pub fn mono(size: f32) -> egui::FontId {
+    egui::FontId::monospace(size)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn sync_web_theme(dark: bool) {
+    use wasm_bindgen::JsCast;
+    if let Some(win) = web_sys::window() {
+        if let Ok(Some(ls)) = win.local_storage() {
+            let _ = ls.set_item("neramit_theme", if dark { "dark" } else { "light" });
+        }
+        if let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str("neramitSetTheme")) {
+            if let Some(func) = f.dyn_ref::<js_sys::Function>() {
+                let _ = func.call1(&win, &wasm_bindgen::JsValue::from_bool(dark));
+            }
+        }
+    }
 }
 
 static APPLIED_THEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Apply Light or Dark visuals to the egui context (cheap when unchanged).
+/// Apply Light or Dark Minimal Engineering CAD visuals to the egui context (cheap when unchanged).
 pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     DARK_MODE.store(dark, std::sync::atomic::Ordering::Relaxed);
     let want = if dark { 2 } else { 1 };
     if APPLIED_THEME.swap(want, std::sync::atomic::Ordering::Relaxed) == want {
         return;
     }
+    #[cfg(target_arch = "wasm32")]
+    sync_web_theme(dark);
     ctx.all_styles_mut(|s| {
         if dark {
             s.visuals = egui::Visuals::dark();
-            s.visuals.panel_fill = Color32::from_rgb(0x1E, 0x22, 0x26);
-            s.visuals.window_fill = Color32::from_rgb(0x25, 0x2A, 0x30);
-            s.visuals.extreme_bg_color = Color32::from_rgb(0x18, 0x1B, 0x1F);
-            s.visuals.faint_bg_color = Color32::from_rgb(0x24, 0x29, 0x2F);
-            s.visuals.override_text_color = Some(Color32::from_rgb(0xE6, 0xEC, 0xF2));
-            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x45, 0x4E, 0x59));
-            s.visuals.selection.bg_fill = Color32::from_rgb(0x1E, 0x4D, 0x33);
-            s.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x3D, 0xB8, 0x6F));
-            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x31, 0x38, 0x42);
-            s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0x3B, 0x44, 0x50);
+            s.visuals.panel_fill = Color32::from_rgb(0x0F, 0x17, 0x2A);
+            s.visuals.window_fill = Color32::from_rgb(0x0F, 0x17, 0x2A);
+            s.visuals.extreme_bg_color = Color32::from_rgb(0x0B, 0x0F, 0x19);
+            s.visuals.faint_bg_color = Color32::from_rgb(0x1E, 0x29, 0x3B);
+            s.visuals.override_text_color = Some(Color32::from_rgb(0xF8, 0xFA, 0xFC));
+            s.visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x1E, 0x29, 0x3B);
+            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x1E, 0x29, 0x3B);
+            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x33, 0x41, 0x55));
+            s.visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x33, 0x41, 0x55);
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x33, 0x41, 0x55);
+            s.visuals.widgets.active.bg_fill = Color32::from_rgb(0x47, 0x55, 0x69);
+            s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0x47, 0x55, 0x69);
+            s.visuals.selection.bg_fill = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+            s.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x0F, 0x17, 0x2A));
         } else {
             s.visuals = egui::Visuals::light();
             s.visuals.panel_fill = Color32::WHITE;
             s.visuals.window_fill = Color32::WHITE;
-            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xB4, 0xB8, 0xB4));
-            s.visuals.selection.bg_fill = GREEN_LIGHT;
-            s.visuals.selection.stroke = Stroke::new(1.0_f32, GREEN);
+            s.visuals.extreme_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+            s.visuals.faint_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+            s.visuals.override_text_color = Some(Color32::from_rgb(0x0F, 0x17, 0x2A));
+            s.visuals.widgets.inactive.bg_fill = Color32::WHITE;
+            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xE2, 0xE8, 0xF0));
+            s.visuals.widgets.hovered.bg_fill = HOVER_BG;
             s.visuals.widgets.hovered.weak_bg_fill = HOVER_BG;
+            s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xCB, 0xD5, 0xE1));
+            s.visuals.widgets.active.bg_fill = PRESSED_BG;
             s.visuals.widgets.active.weak_bg_fill = PRESSED_BG;
+            s.visuals.selection.bg_fill = Color32::from_rgb(0x0F, 0x17, 0x2A);
+            s.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
         }
-        s.visuals.window_corner_radius = egui::CornerRadius::same(2);
-        s.visuals.menu_corner_radius = egui::CornerRadius::same(2);
+        s.visuals.window_corner_radius = egui::CornerRadius::same(8);
+        s.visuals.menu_corner_radius = egui::CornerRadius::same(6);
     });
 }
 
-/// A dialog (popup card): roomy margins, rounded corners and a soft shadow, so its content does
-/// not sit on the edges (egui's own modal frame is the 6 px menu frame).
+/// A dialog (popup card): roomy margins, crisp 1px border, rounded corners and a subtle Linear/Notion shadow.
 pub fn modal(id: egui::Id) -> egui::Modal {
     egui::Modal::new(id).frame(dialog_frame())
 }
 
 pub fn dialog_frame() -> egui::Frame {
     let (fill, stroke) = if is_dark() {
-        (Color32::from_rgb(0x25, 0x2A, 0x30), Color32::from_rgb(0x3E, 0x46, 0x50))
+        (Color32::from_rgb(0x0F, 0x17, 0x2A), Color32::from_rgb(0x33, 0x41, 0x55))
     } else {
-        (Color32::WHITE, Color32::from_rgb(0xD2, 0xD6, 0xD2))
+        (Color32::WHITE, Color32::from_rgb(0xE2, 0xE8, 0xF0))
     };
     egui::Frame::new()
         .inner_margin(egui::Margin { left: 22, right: 22, top: 18, bottom: 16 })
-        .corner_radius(8)
+        .corner_radius(10)
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, stroke))
-        .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if is_dark() { 110 } else { 46 }) })
+        .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if is_dark() { 130 } else { 28 }) })
 }
 
 /// Spacing inside dialogs: a little more air between rows and around button text.

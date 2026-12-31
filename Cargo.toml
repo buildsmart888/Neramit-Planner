@@ -20,6 +20,7 @@ quick-xml = "0.37"
 rust_xlsxwriter = { version = "0.100", default-features = false }
 ttf-parser = "0.25"
 miniz_oxide = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 raw-window-handle = "0.6"
