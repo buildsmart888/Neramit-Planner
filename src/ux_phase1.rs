@@ -298,6 +298,10 @@ pub fn quick_mode_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             if quick_btn(ui, if thai { "บันทึก" } else { "Save" }, false, NERAMIT_FOREST) {
                 cmds.push(Cmd::Save);
             }
+            #[cfg(target_arch = "wasm32")]
+            if quick_btn(ui, if thai { "เซฟลงเบราว์เซอร์" } else { "Save in Browser" }, false, NERAMIT_GOLD) {
+                app.save_to_browser_db(false);
+            }
             ui.separator();
 
             if quick_btn(ui, if thai { "+ งาน" } else { "+ Task" }, false, NERAMIT_FOREST) {

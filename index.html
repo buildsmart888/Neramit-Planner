@@ -81,6 +81,81 @@
   </div>
 
   <script>
+    // IndexedDB Multi-Project & Template Storage for Neramit Planner Web (Phase 3)
+    (function () {
+      const DB_NAME = 'NeramitPlannerDB';
+      const STORE = 'projects';
+      function openDb() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE)) {
+              db.createObjectStore(STORE, { keyPath: 'id' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      window.neramitIdbList = async function () {
+        try {
+          const db = await openDb();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readonly');
+            const req = tx.objectStore(STORE).getAll();
+            req.onsuccess = () => {
+              const items = (req.result || []).map((r) => ({
+                id: String(r.id || ''),
+                name: String(r.name || 'Untitled'),
+                kind: String(r.kind || 'project'),
+                updated_at: String(r.updated_at || ''),
+                tasks_count: Number(r.tasks_count || 0),
+                size_kb: Number(r.size_kb || 0),
+              }));
+              items.sort((a, b) => (b.updated_at > a.updated_at ? 1 : -1));
+              resolve(JSON.stringify(items));
+            };
+            req.onerror = () => reject(req.error);
+          });
+        } catch (e) {
+          console.warn('neramitIdbList error:', e);
+          return '[]';
+        }
+      };
+      window.neramitIdbSave = async function (id, name, kind, tasksCount, jsonStr) {
+        const db = await openDb();
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const updated_at = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const size_kb = Math.max(1, Math.round((jsonStr ? jsonStr.length : 0) / 1024));
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put({ id, name, kind, updated_at, tasks_count: tasksCount, size_kb, data: jsonStr });
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      };
+      window.neramitIdbLoad = async function (id) {
+        const db = await openDb();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readonly');
+          const req = tx.objectStore(STORE).get(id);
+          req.onsuccess = () => resolve(req.result && req.result.data ? String(req.result.data) : '');
+          req.onerror = () => reject(req.error);
+        });
+      };
+      window.neramitIdbDelete = async function (id) {
+        const db = await openDb();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).delete(id);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      };
+    })();
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch((err) => {

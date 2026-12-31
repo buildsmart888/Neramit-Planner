@@ -5279,8 +5279,32 @@ impl App {
 
     #[cfg(target_arch = "wasm32")]
     pub fn poll_web_picked_files(&mut self, ctx: &egui::Context) {
+        let mut any = false;
+        let idb_loaded = crate::web_io::take_loaded_idb_projects();
+        for (name, is_template, json) in idb_loaded {
+            any = true;
+            match serde_json::from_str::<Project>(&json) {
+                Ok(doc) => {
+                    self.doc = doc;
+                    self.path = if is_template { None } else { Some(PathBuf::from(format!("{name}.npp"))) };
+                    self.dirty = false;
+                    self.backstage = None;
+                    self.recalc();
+                    let thai = crate::i18n::is_thai();
+                    self.status = if thai {
+                        format!("เปิดโครงการ '{}' จากเบราว์เซอร์เรียบร้อย", name)
+                    } else {
+                        format!("Opened '{}' from Browser Storage", name)
+                    };
+                }
+                Err(e) => self.show_error(format!("IndexedDB load error: {e}")),
+            }
+        }
         let picked = crate::web_io::take_picked_files();
         if picked.is_empty() {
+            if any {
+                ctx.request_repaint();
+            }
             return;
         }
         for file in picked {
@@ -5341,6 +5365,41 @@ impl App {
             }
         }
         ctx.request_repaint();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn save_to_browser_db(&mut self, is_template: bool) {
+        let raw_name = if self.doc.title.trim().is_empty() {
+            self.path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled Project".to_string())
+        } else {
+            self.doc.title.trim().to_string()
+        };
+        let kind = if is_template { "template" } else { "project" };
+        let id = format!("{kind}:{raw_name}");
+        match serde_json::to_string(&self.doc) {
+            Ok(json) => {
+                let tasks_count = self.doc.tasks.len();
+                crate::web_io::idb_save(id, raw_name.clone(), kind, tasks_count, json);
+                self.dirty = false;
+                let thai = crate::i18n::is_thai();
+                self.status = if thai {
+                    if is_template {
+                        format!("บันทึกแม่แบบ '{}' ลงเบราว์เซอร์ (IndexedDB) แล้ว", raw_name)
+                    } else {
+                        format!("บันทึกโครงการ '{}' ลงเบราว์เซอร์ (IndexedDB) แล้ว", raw_name)
+                    }
+                } else if is_template {
+                    format!("Saved template '{}' to Browser Storage (IndexedDB)", raw_name)
+                } else {
+                    format!("Saved project '{}' to Browser Storage (IndexedDB)", raw_name)
+                };
+            }
+            Err(e) => self.show_error(format!("Serialize failed: {e}")),
+        }
     }
 }
 

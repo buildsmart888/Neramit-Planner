@@ -626,21 +626,29 @@ pub fn run(app: &mut App, ctx: &egui::Context, cmd: Cmd) {
             }
         }
         Cmd::SaveAsTemplate => {
-            let name = if app.doc.title.trim().is_empty() {
-                app.path
-                    .as_ref()
-                    .and_then(|p| p.file_stem())
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Custom Template".to_string())
-            } else {
-                app.doc.title.trim().to_string()
-            };
-            match crate::templates::save_user_template(&app.doc, &name) {
-                Ok(p) => {
-                    app.status = format!("{}: {}", tr("Saved custom template"), p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
-                    app.backstage = None;
+            #[cfg(target_arch = "wasm32")]
+            {
+                app.save_to_browser_db(true);
+                app.backstage = None;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let name = if app.doc.title.trim().is_empty() {
+                    app.path
+                        .as_ref()
+                        .and_then(|p| p.file_stem())
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "Custom Template".to_string())
+                } else {
+                    app.doc.title.trim().to_string()
+                };
+                match crate::templates::save_user_template(&app.doc, &name) {
+                    Ok(p) => {
+                        app.status = format!("{}: {}", tr("Saved custom template"), p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+                        app.backstage = None;
+                    }
+                    Err(e) => app.message = Some((tr("Error").to_string(), e)),
                 }
-                Err(e) => app.message = Some((tr("Error").to_string(), e)),
             }
         }
         Cmd::LoadUserTemplate(path) => {
@@ -2820,30 +2828,142 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
         }
         tx += w + 8.0;
     }
-    // Recent / Favorites + search
+    // Recent / Favorites + search (Desktop) OR Browser Saved Projects IndexedDB (Web)
     let py = cur_y + 42.0;
-    if pill(ui, Rect::from_min_size(egui::pos2(left, py), Vec2::new(76.0, 30.0)), "Recent", !app.home_favorites) {
-        app.home_favorites = false;
-    }
-    if pill(ui, Rect::from_min_size(egui::pos2(left + 86.0, py), Vec2::new(86.0, 30.0)), "Favorites", app.home_favorites) {
-        app.home_favorites = true;
-    }
     let dark = theme::is_dark();
-    let sr = Rect::from_min_max(egui::pos2((right - 440.0).max(left + 200.0), py), egui::pos2(right, py + 30.0));
-    p.rect_filled(sr, 3.0, if dark { theme::card_bg() } else { Color32::WHITE });
-    p.rect_stroke(sr, 3.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x52, 0x5B, 0x66) } else { Color32::from_rgb(0x8A, 0x8A, 0x8A) }), egui::StrokeKind::Inside);
-    let mc = egui::pos2(sr.left() + 18.0, sr.center().y);
-    p.circle_stroke(mc + Vec2::new(1.5, -1.5), 5.0, Stroke::new(1.2_f32, theme::text_color()));
-    p.line_segment([mc + Vec2::new(-2.0, 2.0), mc + Vec2::new(-6.0, 6.0)], Stroke::new(1.4_f32, theme::text_color()));
-    let text_r = Rect::from_min_max(egui::pos2(sr.left() + 36.0, sr.top() + 6.0), egui::pos2(sr.right() - 8.0, sr.bottom() - 4.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_r));
-    child.add(egui::TextEdit::singleline(&mut app.home_search).hint_text(tr("Search")).frame(egui::Frame::NONE).desired_width(text_r.width()));
-    let list_area = Rect::from_min_max(egui::pos2(left, py + 42.0), egui::pos2(right, content.bottom() - 60.0));
-    let shown = recent_list(app, ui, list_area, cmds);
-    // under the last row shown (the list leaves room for it above the footer)
-    let more_y = (py + 42.0 + 22.0 + 44.0 * shown as f32 + 16.0).max(py + 72.0);
-    if link(ui, egui::pos2(right, more_y), "More projects", Align2::RIGHT_CENTER).clicked() {
-        cmds.push(Cmd::ShowBackstage(Backstage::Open));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let thai = crate::i18n::is_thai();
+        // Drag & Drop banner
+        let dnd = Rect::from_min_max(egui::pos2(left, py), egui::pos2(right, py + 30.0));
+        p.rect_filled(dnd, 6.0, if dark { Color32::from_rgb(0x18, 0x26, 0x1D) } else { Color32::from_rgb(0xEE, 0xF6, 0xF0) });
+        p.rect_stroke(dnd, 6.0, Stroke::new(1.0, Color32::from_rgb(0x1E, 0x5F, 0x30)), egui::StrokeKind::Inside);
+        p.text(
+            egui::pos2(dnd.left() + 12.0, dnd.center().y),
+            Align2::LEFT_CENTER,
+            if thai {
+                "ลากไฟล์ .npp / .mpp / .xlsx มาวางบนหน้าจอนี้เพื่อเปิดได้ทันที  •  พื้นที่จัดเก็บ IndexedDB รองรับหลายโครงการ"
+            } else {
+                "Drag & drop .npp / .mpp / .xlsx files anywhere here to open  •  IndexedDB Multi-Project Browser Storage"
+            },
+            FontId::proportional(11.5),
+            if dark { Color32::from_rgb(0xA7, 0xF3, 0xD0) } else { Color32::from_rgb(0x1E, 0x5F, 0x30) },
+        );
+
+        let mgr_y = py + 40.0;
+        let list_area = Rect::from_min_max(egui::pos2(left, mgr_y), egui::pos2(right, content.bottom() - 36.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_area));
+        child.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(if thai {
+                    "โครงการที่บันทึกไว้ในเบราว์เซอร์ (IndexedDB)"
+                } else {
+                    "Saved Browser Projects (IndexedDB)"
+                })
+                .strong()
+                .size(14.0)
+                .color(theme::text_color()),
+            );
+            ui.add_space(12.0);
+            if !app.doc.tasks.is_empty()
+                && ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(if thai { "+ บันทึกโครงการปัจจุบันลงเบราว์เซอร์" } else { "+ Save Current to Browser" })
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(0x1E, 0x5F, 0x30))
+                        .corner_radius(5.0),
+                    )
+                    .clicked()
+            {
+                app.save_to_browser_db(false);
+            }
+            if ui.small_button(if thai { "รีเฟรช" } else { "Refresh" }).clicked() {
+                crate::web_io::idb_refresh_list();
+            }
+        });
+        child.add_space(6.0);
+
+        let items: Vec<_> = crate::web_io::idb_cached_list()
+            .into_iter()
+            .filter(|m| m.kind == "project")
+            .collect();
+        if items.is_empty() {
+            child.label(
+                egui::RichText::new(if thai {
+                    "ยังไม่มีโครงการที่บันทึกไว้ในเบราว์เซอร์ — เปิดโครงการตัวอย่างด้านบน แล้วกด 'เซฟลงเบราว์เซอร์' เพื่อเก็บไว้เปิดใช้งานต่อได้ทันที"
+                } else {
+                    "No projects saved in Browser Storage yet — open a template above and click 'Save in Browser'."
+                })
+                .size(12.0)
+                .color(theme::text_dim()),
+            );
+        } else {
+            egui::ScrollArea::vertical().id_salt("web_idb_projects").show(&mut child, |ui| {
+                egui::Grid::new("web_idb_grid").striped(true).num_columns(5).spacing([14.0, 6.0]).show(ui, |ui| {
+                    for item in items {
+                        ui.label(egui::RichText::new(&item.name).strong().size(12.5).color(theme::text_color()));
+                        ui.label(
+                            egui::RichText::new(if thai {
+                                format!("{} งาน", item.tasks_count)
+                            } else {
+                                format!("{} tasks", item.tasks_count)
+                            })
+                            .size(11.5)
+                            .color(theme::text_dim()),
+                        );
+                        ui.label(egui::RichText::new(format!("{} KB", item.size_kb)).size(11.5).color(theme::text_dim()));
+                        ui.label(egui::RichText::new(&item.updated_at).size(11.5).color(theme::text_dim()));
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(if thai { "เปิด" } else { "Open" }).size(11.5).strong().color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(0x1E, 0x5F, 0x30))
+                                    .corner_radius(4.0),
+                                )
+                                .clicked()
+                            {
+                                crate::web_io::idb_request_load(item.id.clone(), item.name.clone(), false);
+                            }
+                            if ui.small_button("×").clicked() {
+                                crate::web_io::idb_delete(item.id.clone());
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+            });
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if pill(ui, Rect::from_min_size(egui::pos2(left, py), Vec2::new(76.0, 30.0)), "Recent", !app.home_favorites) {
+            app.home_favorites = false;
+        }
+        if pill(ui, Rect::from_min_size(egui::pos2(left + 86.0, py), Vec2::new(86.0, 30.0)), "Favorites", app.home_favorites) {
+            app.home_favorites = true;
+        }
+        let sr = Rect::from_min_max(egui::pos2((right - 440.0).max(left + 200.0), py), egui::pos2(right, py + 30.0));
+        p.rect_filled(sr, 3.0, if dark { theme::card_bg() } else { Color32::WHITE });
+        p.rect_stroke(sr, 3.0, Stroke::new(1.0_f32, if dark { Color32::from_rgb(0x52, 0x5B, 0x66) } else { Color32::from_rgb(0x8A, 0x8A, 0x8A) }), egui::StrokeKind::Inside);
+        let mc = egui::pos2(sr.left() + 18.0, sr.center().y);
+        p.circle_stroke(mc + Vec2::new(1.5, -1.5), 5.0, Stroke::new(1.2_f32, theme::text_color()));
+        p.line_segment([mc + Vec2::new(-2.0, 2.0), mc + Vec2::new(-6.0, 6.0)], Stroke::new(1.4_f32, theme::text_color()));
+        let text_r = Rect::from_min_max(egui::pos2(sr.left() + 36.0, sr.top() + 6.0), egui::pos2(sr.right() - 8.0, sr.bottom() - 4.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_r));
+        child.add(egui::TextEdit::singleline(&mut app.home_search).hint_text(tr("Search")).frame(egui::Frame::NONE).desired_width(text_r.width()));
+        let list_area = Rect::from_min_max(egui::pos2(left, py + 42.0), egui::pos2(right, content.bottom() - 60.0));
+        let shown = recent_list(app, ui, list_area, cmds);
+        // under the last row shown (the list leaves room for it above the footer)
+        let more_y = (py + 42.0 + 22.0 + 44.0 * shown as f32 + 16.0).max(py + 72.0);
+        if link(ui, egui::pos2(right, more_y), "More projects", Align2::RIGHT_CENTER).clicked() {
+            cmds.push(Cmd::ShowBackstage(Backstage::Open));
+        }
     }
 }
 
@@ -3013,18 +3133,45 @@ pub fn backstage(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
                     let r = k / cols;
                     template_card(ui, rect2.min + Vec2::new(c as f32 * 196.0, r as f32 * 164.0), spec.id, spec.name, false, cmds);
                 }
-                let user_tpls = crate::templates::list_user_templates();
-                if !user_tpls.is_empty() {
-                    ui.add_space(12.0);
-                    ui.label(egui::RichText::new(tr("My Templates")).strong().size(15.0).color(theme::text_color()));
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, path) in user_tpls {
-                            if ui.add(egui::Button::new(crate::thai::shape(&name).to_string()).min_size(Vec2::new(160.0, 34.0))).clicked() {
-                                cmds.push(Cmd::LoadUserTemplate(path));
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let web_tpls: Vec<_> = crate::web_io::idb_cached_list()
+                        .into_iter()
+                        .filter(|m| m.kind == "template")
+                        .collect();
+                    if !web_tpls.is_empty() {
+                        ui.add_space(12.0);
+                        ui.label(egui::RichText::new(tr("My Templates")).strong().size(15.0).color(theme::text_color()));
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for item in web_tpls {
+                                ui.horizontal(|ui| {
+                                    if ui.add(egui::Button::new(&item.name).min_size(Vec2::new(150.0, 34.0))).clicked() {
+                                        crate::web_io::idb_request_load(item.id.clone(), item.name.clone(), true);
+                                    }
+                                    if ui.small_button("×").clicked() {
+                                        crate::web_io::idb_delete(item.id.clone());
+                                    }
+                                });
                             }
-                        }
-                    });
+                        });
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let user_tpls = crate::templates::list_user_templates();
+                    if !user_tpls.is_empty() {
+                        ui.add_space(12.0);
+                        ui.label(egui::RichText::new(tr("My Templates")).strong().size(15.0).color(theme::text_color()));
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (name, path) in user_tpls {
+                                if ui.add(egui::Button::new(crate::thai::shape(&name).to_string()).min_size(Vec2::new(160.0, 34.0))).clicked() {
+                                    cmds.push(Cmd::LoadUserTemplate(path));
+                                }
+                            }
+                        });
+                    }
                 }
             });
         }
