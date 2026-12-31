@@ -222,6 +222,28 @@
       };
     })();
 
+    // Zero-Backend Shareable Project URL Link (#share=...) helpers (Phase 7)
+    window.neramitCopyShareUrl = function (payload) {
+      const url = `${window.location.origin}${window.location.pathname}#share=${payload}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).catch(() => {
+          window.prompt('คัดลอกลิงก์แชร์โครงการ (Copy Share Link):', url);
+        });
+      } else {
+        window.prompt('คัดลอกลิงก์แชร์โครงการ (Copy Share Link):', url);
+      }
+      return url;
+    };
+    window.neramitTakeShareHash = function () {
+      const h = window.location.hash || '';
+      if (!h.startsWith('#share=')) return '';
+      const payload = h.slice(7);
+      try {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch (_) {}
+      return payload;
+    };
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch((err) => {

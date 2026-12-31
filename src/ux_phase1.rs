@@ -405,6 +405,10 @@ pub fn quick_mode_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
                 let html = export_mobile_snapshot_html(app);
                 save_html_file(app, "Executive-Mobile-Snapshot.html", html);
             }
+            #[cfg(target_arch = "wasm32")]
+            if quick_btn(ui, if thai { "แชร์ลิงก์โครงการ" } else { "Share Link" }, false, Color32::from_rgb(0x1D, 0x4E, 0xD8)) {
+                app.cmd_copy_share_link();
+            }
             ui.add_space(8.0);
         });
     });

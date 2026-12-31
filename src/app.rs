@@ -5283,6 +5283,30 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     pub fn poll_web_picked_files(&mut self, ctx: &egui::Context) {
         let mut any = false;
+        if let Some(res) = crate::web_io::take_startup_shared_project() {
+            any = true;
+            match res {
+                Ok(doc) => {
+                    let name = if doc.title.trim().is_empty() {
+                        "Shared Project".to_string()
+                    } else {
+                        doc.title.trim().to_string()
+                    };
+                    self.doc = doc;
+                    self.path = None;
+                    self.dirty = false;
+                    self.backstage = None;
+                    self.recalc();
+                    let thai = crate::i18n::is_thai();
+                    self.status = if thai {
+                        format!("เปิดโครงการ '{}' จากลิงก์แชร์เรียบร้อย", name)
+                    } else {
+                        format!("Opened shared project '{}' from URL link", name)
+                    };
+                }
+                Err(e) => self.show_error(format!("Share link error: {e}")),
+            }
+        }
         let idb_loaded = crate::web_io::take_loaded_idb_projects();
         for (name, is_template, json) in idb_loaded {
             any = true;
@@ -5418,6 +5442,22 @@ impl App {
                 };
             }
             Err(e) => self.show_error(format!("Serialize failed: {e}")),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn cmd_copy_share_link(&mut self) {
+        let thai = crate::i18n::is_thai();
+        match crate::web_io::copy_project_share_link(&self.doc) {
+            Ok(len) => {
+                let kb = (len as f64) / 1024.0;
+                self.status = if thai {
+                    format!("คัดลอกลิงก์แชร์โครงการแล้ว ({kb:.1} KB) — วางส่งใน LINE ให้ทีมงานเปิดดูข้ามเครื่องได้เลย!")
+                } else {
+                    format!("Copied shareable project link ({kb:.1} KB) to clipboard!")
+                };
+            }
+            Err(e) => self.show_error(e),
         }
     }
 }
