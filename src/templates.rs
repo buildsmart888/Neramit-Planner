@@ -457,7 +457,115 @@ fn build_rich_template(
     p.forecast.show_scurve = true;
     crate::forecast::sync_from_payments(&mut p);
 
+    // 12. Save Baseline 1 (Rev.1 / Catch-up Plan at Cut-Off Date) so Multi-Baseline Compare works immediately
+    let rev1_at = cut_off.and_hms_opt(17, 0, 0).unwrap();
+    for t in &mut p.tasks {
+        let bs = t.start_dt.or_else(|| Some(t.start.and_hms_opt(8, 0, 0).unwrap()));
+        // Simulate a slight 1-2 day catch-up compression on remaining unstarted tasks in Rev.1
+        let catchup_fin = if t.percent_complete == 0 && !t.is_summary && !t.is_milestone() && t.dur_min > mpd * 4 {
+            Some((t.finish - Duration::days(2)).and_hms_opt(17, 0, 0).unwrap())
+        } else {
+            t.finish_dt.or_else(|| Some(t.finish.and_hms_opt(17, 0, 0).unwrap()))
+        };
+        t.set_baseline(Baseline {
+            number: 1,
+            start: bs,
+            finish: catchup_fin,
+            dur_min: Some(t.dur_min),
+            work_min: Some(t.work_min),
+            cost: Some(t.cost),
+            ..Default::default()
+        });
+    }
+    p.baseline_saved.push((1, rev1_at));
+
+    // 13. Populate realistic Shop Drawing / Material / Method Statement Submittals linked to key leaf tasks
+    populate_template_submittals(&mut p, cut_off, thai);
+
     p
+}
+
+fn populate_template_submittals(p: &mut Project, cut_off: NaiveDate, thai: bool) {
+    use crate::model::{SubmittalItem, SubmittalKind, SubmittalStatus};
+    let leaf_uids: Vec<(u32, String)> = p
+        .tasks
+        .iter()
+        .filter(|t| t.active && !t.is_summary && !t.is_milestone())
+        .map(|t| (t.uid, t.name.clone()))
+        .collect();
+    if leaf_uids.is_empty() {
+        return;
+    }
+    let pick = |idx: usize| -> (Option<u32>, String) {
+        let clamped = idx.min(leaf_uids.len() - 1);
+        (Some(leaf_uids[clamped].0), leaf_uids[clamped].1.clone())
+    };
+    let (u0, n0) = pick(1);
+    let (u1, n1) = pick(leaf_uids.len() / 3);
+    let (u2, n2) = pick(leaf_uids.len() / 2);
+    let (u3, n3) = pick((leaf_uids.len() * 2) / 3);
+    let (u4, n4) = pick(leaf_uids.len().saturating_sub(2));
+
+    let specs = [
+        (
+            "SUB-001",
+            SubmittalKind::MethodStatement,
+            "STR",
+            if thai { format!("ขั้นตอนการทำงานและแผนความปลอดภัย: {n0}") } else { format!("Method Statement & HSE Plan: {n0}") },
+            (cut_off - Duration::days(14)).format("%d/%m/%Y").to_string(),
+            SubmittalStatus::Approved,
+            u0,
+        ),
+        (
+            "SUB-002",
+            SubmittalKind::ShopDrawing,
+            "STR",
+            if thai { format!("แบบขยาย Shop Drawing: {n1}") } else { format!("Shop Drawing Rev.01: {n1}") },
+            (cut_off - Duration::days(3)).format("%d/%m/%Y").to_string(),
+            SubmittalStatus::ApprovedWithComment,
+            u1,
+        ),
+        (
+            "SUB-003",
+            SubmittalKind::Material,
+            "ARCH",
+            if thai { format!("ขออนุมัติตัวอย่างวัสดุและสเปก: {n2}") } else { format!("Material Sample & Spec Approval: {n2}") },
+            (cut_off + Duration::days(5)).format("%d/%m/%Y").to_string(),
+            SubmittalStatus::Submitted,
+            u2,
+        ),
+        (
+            "SUB-004",
+            SubmittalKind::ShopDrawing,
+            "MEP",
+            if thai { format!("แบบรวมระบบ Combined MEP Drawing: {n3}") } else { format!("Combined MEP Shop Drawing: {n3}") },
+            (cut_off + Duration::days(9)).format("%d/%m/%Y").to_string(),
+            SubmittalStatus::ReviseResubmit,
+            u3,
+        ),
+        (
+            "SUB-005",
+            SubmittalKind::Material,
+            "FIN",
+            if thai { format!("ขออนุมัติวัสดุตกแต่งและอุปกรณ์หลัก: {n4}") } else { format!("Finishing & Equipment Submittal: {n4}") },
+            (cut_off + Duration::days(18)).format("%d/%m/%Y").to_string(),
+            SubmittalStatus::Draft,
+            u4,
+        ),
+    ];
+
+    for (code, kind, disc, title, due, status, task_uid) in specs {
+        p.submittals.push(SubmittalItem {
+            code: code.into(),
+            kind,
+            title,
+            discipline: disc.into(),
+            due_date: due,
+            status,
+            task_uid,
+            note: String::new(),
+        });
+    }
 }
 
 pub fn build_template(id: u8, start: NaiveDate, thai: bool) -> Option<Project> {

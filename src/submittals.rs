@@ -519,6 +519,13 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
         });
         ui.add_space(6.0);
 
+        // Multi-Baseline S-Curve comparison chart (Selected Baseline vs Current Plan vs Actual)
+        let curve = compute_baseline_scurve(&app.doc, st.baseline_num);
+        if !rows.is_empty() && curve.len() >= 2 {
+            draw_baseline_scurve_chart(ui, &curve, st.baseline_num, thai);
+            ui.add_space(6.0);
+        }
+
         if rows.is_empty() {
             ui.label(
                 RichText::new(if thai {
@@ -529,7 +536,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
                 .color(theme::text_dim()),
             );
         } else {
-            egui::ScrollArea::vertical().id_salt("bl_cmp_scroll").max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("bl_cmp_scroll").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new("bl_cmp_grid").striped(true).num_columns(6).spacing([10.0, 4.0]).show(ui, |ui| {
                     for h in [
                         if thai { "รายการงาน" } else { "Task" },
@@ -574,12 +581,318 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
         }
 
         ui.add_space(8.0);
-        if ui.button(if thai { "ปิด" } else { "Close" }).clicked() {
-            done = Some(false);
-        }
+        ui.horizontal(|ui| {
+            if !rows.is_empty()
+                && ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(if thai {
+                                "พิมพ์รายงานเทียบแผน + S-Curve (Baseline Compare .html)"
+                            } else {
+                                "Export Baseline Compare Report (.html)"
+                            })
+                            .strong()
+                            .color(Color32::WHITE),
+                        )
+                        .fill(NERAMIT_FOREST)
+                        .corner_radius(5.0),
+                    )
+                    .clicked()
+            {
+                let html = export_baseline_compare_html(&app.doc, st.baseline_num, &curve, &rows, delayed, ahead, max_delay, cost_var, thai);
+                let fname = format!("Baseline-{}-Compare.html", st.baseline_num);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = crate::web_io::download_bytes(&fname, "text/html;charset=utf-8", html.as_bytes());
+                    app.status = format!("Exported {fname}");
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(p) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(&fname).save_file() {
+                    let _ = std::fs::write(&p, html);
+                    app.status = format!("Exported {}", p.display());
+                }
+            }
+            if ui.button(if thai { "ปิด" } else { "Close" }).clicked() {
+                done = Some(false);
+            }
+        });
     });
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         done = Some(false);
     }
     done
+}
+
+struct CurvePt {
+    date: chrono::NaiveDate,
+    baseline_pct: f64,
+    current_pct: f64,
+    actual_pct: Option<f64>,
+}
+
+fn compute_baseline_scurve(doc: &Project, baseline_num: u8) -> Vec<CurvePt> {
+    let mut min_d = doc.start;
+    let mut max_d = doc.finish_date();
+    for t in doc.tasks.iter().filter(|t| t.active && !t.is_summary) {
+        min_d = min_d.min(t.start);
+        max_d = max_d.max(t.finish);
+        if let Some(b) = t.baseline(baseline_num) {
+            if let Some(bs) = b.start {
+                min_d = min_d.min(bs.date());
+            }
+            if let Some(bf) = b.finish {
+                max_d = max_d.max(bf.date());
+            }
+        }
+    }
+    let span = (max_d - min_d).num_days().max(1);
+    let steps = 12usize;
+    let status = doc.status_date.unwrap_or_else(|| chrono::Local::now().date_naive());
+
+    let mut total_w = 0.0_f64;
+    let mut total_bw = 0.0_f64;
+    for t in doc.tasks.iter().filter(|t| t.active && !t.is_summary && !t.is_milestone()) {
+        let w = t.cost.max(t.fixed_cost).max((t.dur_min.max(1) as f64) / 480.0);
+        total_w += w;
+        let bw = t.baseline(baseline_num).and_then(|b| b.cost).unwrap_or(w).max(0.01);
+        total_bw += bw;
+    }
+    if total_w <= 0.0 {
+        return Vec::new();
+    }
+
+    let mut pts = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let d = min_d + chrono::Duration::days((span * i as i64) / steps as i64);
+        let mut cur_acc = 0.0_f64;
+        let mut bl_acc = 0.0_f64;
+        let mut act_acc = 0.0_f64;
+        for t in doc.tasks.iter().filter(|t| t.active && !t.is_summary && !t.is_milestone()) {
+            let w = t.cost.max(t.fixed_cost).max((t.dur_min.max(1) as f64) / 480.0);
+            let frac = if d < t.start {
+                0.0
+            } else if d >= t.finish {
+                1.0
+            } else {
+                let ts = (t.finish - t.start).num_days().max(1) as f64;
+                ((d - t.start).num_days() as f64 / ts).clamp(0.0, 1.0)
+            };
+            cur_acc += w * frac;
+
+            let bw = t.baseline(baseline_num).and_then(|b| b.cost).unwrap_or(w).max(0.01);
+            let (bs, bf) = t
+                .baseline(baseline_num)
+                .map(|b| (b.start.map(|x| x.date()).unwrap_or(t.start), b.finish.map(|x| x.date()).unwrap_or(t.finish)))
+                .unwrap_or((t.start, t.finish));
+            let bfrac = if d < bs {
+                0.0
+            } else if d >= bf {
+                1.0
+            } else {
+                let ts = (bf - bs).num_days().max(1) as f64;
+                ((d - bs).num_days() as f64 / ts).clamp(0.0, 1.0)
+            };
+            bl_acc += bw * bfrac;
+
+            if d <= status {
+                let done_frac = (t.percent_complete.min(100) as f64) / 100.0;
+                act_acc += w * (frac.min(done_frac));
+            }
+        }
+        pts.push(CurvePt {
+            date: d,
+            baseline_pct: (bl_acc / total_bw.max(1e-6) * 100.0).clamp(0.0, 100.0),
+            current_pct: (cur_acc / total_w * 100.0).clamp(0.0, 100.0),
+            actual_pct: (d <= status).then(|| (act_acc / total_w * 100.0).clamp(0.0, 100.0)),
+        });
+    }
+    pts
+}
+
+fn draw_baseline_scurve_chart(ui: &mut egui::Ui, pts: &[CurvePt], baseline_num: u8, thai: bool) {
+    let dark = theme::is_dark();
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(860.0, 155.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 6.0, if dark { Color32::from_rgb(0x16, 0x1D, 0x24) } else { Color32::from_rgb(0xF7, 0xFB, 0xF8) });
+    p.rect_stroke(rect, 6.0, Stroke::new(1.0, if dark { Color32::from_rgb(0x2D, 0x3A, 0x32) } else { Color32::from_rgb(0xCE, 0xDF, 0xD3) }), egui::StrokeKind::Inside);
+
+    let pad_l = 42.0;
+    let pad_r = 16.0;
+    let pad_t = 24.0;
+    let pad_b = 22.0;
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + pad_l, rect.top() + pad_t),
+        egui::pos2(rect.right() - pad_r, rect.bottom() - pad_b),
+    );
+
+    // Legend
+    let ly = rect.top() + 12.0;
+    let leg_items = [
+        (NERAMIT_GOLD, format!("Baseline {baseline_num}")),
+        (NERAMIT_FOREST, if thai { "แผนปัจจุบัน (Current)".to_string() } else { "Current Plan".to_string() }),
+        (Color32::from_rgb(0x1D, 0x4E, 0xD8), if thai { "ผลงานจริง (Actual)".to_string() } else { "Actual".to_string() }),
+    ];
+    let mut lx = plot.left();
+    for (col, lbl) in leg_items {
+        p.line_segment([egui::pos2(lx, ly), egui::pos2(lx + 16.0, ly)], Stroke::new(2.5, col));
+        p.text(egui::pos2(lx + 20.0, ly), egui::Align2::LEFT_CENTER, lbl, egui::FontId::proportional(10.5), theme::text_color());
+        lx += 165.0;
+    }
+
+    // Horizontal gridlines 0..100%
+    let grid_col = if dark { Color32::from_rgb(0x28, 0x32, 0x3C) } else { Color32::from_rgb(0xDF, 0xEA, 0xE2) };
+    for pct in [0, 25, 50, 75, 100] {
+        let y = plot.bottom() - (pct as f32 / 100.0) * plot.height();
+        p.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)], Stroke::new(0.8, grid_col));
+        p.text(egui::pos2(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, format!("{pct}%"), egui::FontId::proportional(9.5), theme::text_dim());
+    }
+
+    let n = (pts.len() - 1).max(1) as f32;
+    let map_pt = |i: usize, pct: f64| -> egui::Pos2 {
+        let x = plot.left() + (i as f32 / n) * plot.width();
+        let y = plot.bottom() - (pct as f32 / 100.0) * plot.height();
+        egui::pos2(x, y)
+    };
+
+    let bl_line: Vec<egui::Pos2> = pts.iter().enumerate().map(|(i, c)| map_pt(i, c.baseline_pct)).collect();
+    let cur_line: Vec<egui::Pos2> = pts.iter().enumerate().map(|(i, c)| map_pt(i, c.current_pct)).collect();
+    let act_line: Vec<egui::Pos2> = pts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.actual_pct.map(|v| map_pt(i, v)))
+        .collect();
+
+    p.add(egui::Shape::line(bl_line, Stroke::new(2.2, NERAMIT_GOLD)));
+    p.add(egui::Shape::line(cur_line, Stroke::new(2.4, NERAMIT_FOREST)));
+    if act_line.len() >= 2 {
+        p.add(egui::Shape::line(act_line, Stroke::new(2.4, Color32::from_rgb(0x1D, 0x4E, 0xD8))));
+    }
+
+    // X-axis date ticks (Start, Mid, End)
+    for idx in [0, pts.len() / 2, pts.len() - 1] {
+        let x = plot.left() + (idx as f32 / n) * plot.width();
+        p.text(
+            egui::pos2(x, plot.bottom() + 11.0),
+            egui::Align2::CENTER_CENTER,
+            pts[idx].date.format("%d/%m/%y").to_string(),
+            egui::FontId::proportional(9.5),
+            theme::text_dim(),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_baseline_compare_html(
+    doc: &Project,
+    baseline_num: u8,
+    curve: &[CurvePt],
+    rows: &[(String, chrono::NaiveDate, chrono::NaiveDate, chrono::NaiveDate, chrono::NaiveDate, i64, f64)],
+    delayed: usize,
+    ahead: usize,
+    max_delay: i64,
+    cost_var: f64,
+    thai: bool,
+) -> String {
+    let logo = logo_img_html(doc, 44);
+    let title = if doc.title.trim().is_empty() { "Construction Project" } else { doc.title.trim() };
+
+    // Build inline SVG S-Curve (width 880, height 200)
+    let w = 880.0_f64;
+    let h = 200.0_f64;
+    let (pl, pr, pt, pb) = (44.0, 20.0, 18.0, 26.0);
+    let pw = w - pl - pr;
+    let ph = h - pt - pb;
+    let n = (curve.len().saturating_sub(1)).max(1) as f64;
+    let to_xy = |i: usize, pct: f64| -> String {
+        let x = pl + (i as f64 / n) * pw;
+        let y = pt + ph - (pct / 100.0) * ph;
+        format!("{x:.1},{y:.1}")
+    };
+    let bl_pts: String = curve.iter().enumerate().map(|(i, c)| to_xy(i, c.baseline_pct)).collect::<Vec<_>>().join(" ");
+    let cur_pts: String = curve.iter().enumerate().map(|(i, c)| to_xy(i, c.current_pct)).collect::<Vec<_>>().join(" ");
+    let act_pts: String = curve
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.actual_pct.map(|v| to_xy(i, v)))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let mut table_rows = String::new();
+    for (i, (name, bs, bf, cs, cf, fvar, cvar)) in rows.iter().enumerate() {
+        let cls = if *fvar > 0 { " class=\"late\"" } else if *fvar < 0 { " class=\"ahead\"" } else { "" };
+        table_rows.push_str(&format!(
+            "<tr{cls}><td>{}</td><td>{}</td><td>{} – {}</td><td>{} – {}</td><td class=\"num\"><strong>{:+}</strong></td><td class=\"num\">{:+.0}</td></tr>\n",
+            i + 1,
+            html_esc(name),
+            bs.format("%d/%m/%y"),
+            bf.format("%d/%m/%y"),
+            cs.format("%d/%m/%y"),
+            cf.format("%d/%m/%y"),
+            fvar,
+            cvar,
+        ));
+    }
+
+    format!(
+        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>Baseline {bnum} Compare — {proj}</title>
+<style>@page{{size:A4 landscape;margin:12mm}}body{{font-family:'Sarabun','Noto Sans Thai',sans-serif;color:#1b2a1e;margin:0;padding:18px;background:#f4f7f5}}
+.sheet{{max-width:1060px;margin:0 auto;background:#fff;padding:22px 26px;border-top:6px solid #1E5F30;box-shadow:0 2px 10px rgba(0,0,0,.07)}}
+.hdr{{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #1E5F30;padding-bottom:10px;margin-bottom:14px}}
+h1{{margin:0;font-size:18px;color:#1E5F30}}.kpis{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}}
+.kpi{{border:1px solid #cde0d2;border-radius:6px;padding:9px 12px;background:#fafdfb}}.kpi .l{{font-size:11px;color:#526658}}.kpi .v{{font-size:17px;font-weight:700;color:#1E5F30}}
+.chart-box{{border:1px solid #cde0d2;border-radius:6px;padding:10px;margin-bottom:14px;background:#fafdfb}}
+table{{width:100%;border-collapse:collapse;font-size:12px}}th{{background:#1E5F30;color:#fff;text-align:left;padding:7px 8px}}
+td{{border-bottom:1px solid #dce6df;padding:6px 8px}}.num{{text-align:right;font-variant-numeric:tabular-nums}}
+tr.late td{{background:#FEF2F2}}tr.ahead td{{background:#EEF6F0}}@media print{{body{{background:#fff;padding:0}}.sheet{{box-shadow:none}}button{{display:none}}}}</style></head>
+<body><div class="sheet">
+<div class="hdr"><div style="display:flex;align-items:center;">{logo}<div><h1>{heading}</h1><div style="font-size:12px;color:#526658;">{proj}</div></div></div>
+<button onclick="window.print()" style="background:#1E5F30;color:#fff;border:0;padding:7px 14px;border-radius:6px;cursor:pointer;">Print / Save PDF</button></div>
+<div class="kpis">
+  <div class="kpi"><div class="l">{k1}</div><div class="v">{cnt}</div></div>
+  <div class="kpi"><div class="l">{k2}</div><div class="v" style="color:#C62828;">{delayed} (max +{max_delay}d)</div></div>
+  <div class="kpi"><div class="l">{k3}</div><div class="v">{ahead}</div></div>
+  <div class="kpi"><div class="l">{k4}</div><div class="v">{cost_var:+.0}</div></div>
+</div>
+<div class="chart-box">
+  <div style="font-size:12px;font-weight:700;color:#1E5F30;margin-bottom:4px;">{chart_title} &nbsp;|&nbsp; <span style="color:#D99B1E;">━ Baseline {bnum}</span> &nbsp; <span style="color:#1E5F30;">━ Current Plan</span> &nbsp; <span style="color:#1D4ED8;">━ Actual</span></div>
+  <svg viewBox="0 0 880 200" style="width:100%;height:auto;display:block;">
+    <line x1="44" y1="18" x2="860" y2="18" stroke="#e2ece5"/><text x="38" y="22" font-size="10" text-anchor="end" fill="#64748b">100%</text>
+    <line x1="44" y1="96" x2="860" y2="96" stroke="#e2ece5"/><text x="38" y="100" font-size="10" text-anchor="end" fill="#64748b">50%</text>
+    <line x1="44" y1="174" x2="860" y2="174" stroke="#cbd5e1"/><text x="38" y="178" font-size="10" text-anchor="end" fill="#64748b">0%</text>
+    <polyline fill="none" stroke="#D99B1E" stroke-width="2.5" stroke-dasharray="6,3" points="{bl_pts}"/>
+    <polyline fill="none" stroke="#1E5F30" stroke-width="2.8" points="{cur_pts}"/>
+    <polyline fill="none" stroke="#1D4ED8" stroke-width="2.8" points="{act_pts}"/>
+  </svg>
+</div>
+<table><thead><tr><th>#</th><th>{c1}</th><th>{c2}</th><th>{c3}</th><th class="num">{c4}</th><th class="num">{c5}</th></tr></thead><tbody>{table_rows}</tbody></table>
+</div></body></html>"##,
+        lang = if thai { "th" } else { "en" },
+        bnum = baseline_num,
+        proj = html_esc(title),
+        logo = logo,
+        heading = if thai {
+            format!("รายงานเปรียบเทียบแผนงาน (Current Plan vs Baseline {baseline_num})")
+        } else {
+            format!("Multi-Baseline Schedule Comparison (Current vs Baseline {baseline_num})")
+        },
+        k1 = if thai { "จำนวนงานที่เปรียบเทียบ" } else { "Tasks Compared" },
+        k2 = if thai { "งานล่าช้ากว่าแผน" } else { "Delayed Tasks" },
+        k3 = if thai { "งานเร็วกว่าแผน" } else { "Ahead of Plan" },
+        k4 = if thai { "ผลต่างงบประมาณ" } else { "Cost Variance" },
+        cnt = rows.len(),
+        delayed = delayed,
+        max_delay = max_delay,
+        ahead = ahead,
+        cost_var = cost_var,
+        chart_title = if thai { "กราฟ S-Curve เปรียบเทียบแผน" } else { "Multi-Baseline S-Curve Comparison" },
+        bl_pts = bl_pts,
+        cur_pts = cur_pts,
+        act_pts = act_pts,
+        c1 = if thai { "รายการงาน" } else { "Task Name" },
+        c2 = if thai { "แผน Baseline (เริ่ม – เสร็จ)" } else { "Baseline (Start – Finish)" },
+        c3 = if thai { "แผนปัจจุบัน (เริ่ม – เสร็จ)" } else { "Current (Start – Finish)" },
+        c4 = if thai { "ผลต่างวัน (d)" } else { "Finish Var (d)" },
+        c5 = if thai { "ผลต่างงบ" } else { "Cost Var" },
+        table_rows = table_rows,
+    )
 }
