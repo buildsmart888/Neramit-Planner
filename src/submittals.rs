@@ -147,8 +147,9 @@ pub fn submittals_dialog(app: &mut App, ctx: &egui::Context, st: &mut SubmittalS
 
     crate::theme::modal(egui::Id::unique("submittals_dlg")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(920.0);
-        ui.horizontal(|ui| {
+        let dlg_w = (ctx.content_rect().width() - 32.0).clamp(300.0, 920.0);
+        ui.set_width(dlg_w);
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(if thai {
                     "ทะเบียนขออนุมัติแบบก่อสร้างและวัสดุ (Submittal & Approval Tracker)"
@@ -159,24 +160,22 @@ pub fn submittals_dialog(app: &mut App, ctx: &egui::Context, st: &mut SubmittalS
                 .size(15.0)
                 .color(NERAMIT_FOREST),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let approved = st.items.iter().filter(|i| matches!(i.status, SubmittalStatus::Approved | SubmittalStatus::ApprovedWithComment)).count();
-                ui.label(
-                    RichText::new(format!(
-                        "{}: {}/{}",
-                        if thai { "อนุมัติแล้ว" } else { "Approved" },
-                        approved,
-                        st.items.len()
-                    ))
-                    .strong()
-                    .color(NERAMIT_FOREST),
-                );
-            });
+            let approved = st.items.iter().filter(|i| matches!(i.status, SubmittalStatus::Approved | SubmittalStatus::ApprovedWithComment)).count();
+            ui.label(
+                RichText::new(format!(
+                    "  •  {}: {}/{}",
+                    if thai { "อนุมัติแล้ว" } else { "Approved" },
+                    approved,
+                    st.items.len()
+                ))
+                .strong()
+                .color(NERAMIT_FOREST),
+            );
         });
         ui.add_space(4.0);
 
-        // Add row
-        ui.horizontal(|ui| {
+        // Add row (wraps cleanly on narrow screens)
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized([76.0, 22.0], egui::TextEdit::singleline(&mut st.new_code).hint_text("SUB-001"));
             egui::ComboBox::from_id_salt("sub_new_kind")
                 .width(145.0)
@@ -188,7 +187,7 @@ pub fn submittals_dialog(app: &mut App, ctx: &egui::Context, st: &mut SubmittalS
                 });
             ui.add_sized([54.0, 22.0], egui::TextEdit::singleline(&mut st.new_disc).hint_text("STR/MEP"));
             ui.add_sized(
-                [240.0, 22.0],
+                [220.0, 22.0],
                 egui::TextEdit::singleline(&mut st.new_title).hint_text(if thai { "ชื่อเอกสาร/วัสดุที่ขออนุมัติ..." } else { "Submittal title..." }),
             );
             ui.add_sized([82.0, 22.0], egui::TextEdit::singleline(&mut st.new_due).hint_text("dd/mm/yyyy"));
@@ -196,7 +195,7 @@ pub fn submittals_dialog(app: &mut App, ctx: &egui::Context, st: &mut SubmittalS
                 .new_task_uid
                 .and_then(|u| leaf_tasks.iter().find(|(id, _)| *id == u).map(|(_, n)| n.as_str()))
                 .unwrap_or(if thai { "(ไม่ผูกงาน)" } else { "(No task)" });
-            egui::ComboBox::from_id_salt("sub_new_task").width(150.0).selected_text(sel_lbl).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("sub_new_task").width(145.0).selected_text(sel_lbl).show_ui(ui, |ui| {
                 ui.selectable_value(&mut st.new_task_uid, None, if thai { "(ไม่ผูกงาน)" } else { "(No task)" });
                 for (uid, name) in &leaf_tasks {
                     ui.selectable_value(&mut st.new_task_uid, Some(*uid), name);
@@ -221,7 +220,7 @@ pub fn submittals_dialog(app: &mut App, ctx: &egui::Context, st: &mut SubmittalS
         ui.separator();
 
         let mut remove = None;
-        egui::ScrollArea::vertical().id_salt("sub_scroll").max_height(310.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::both().id_salt("sub_scroll").max_height(310.0).auto_shrink([false, true]).show(ui, |ui| {
             if st.items.is_empty() {
                 ui.label(
                     RichText::new(if thai {
@@ -431,7 +430,8 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
     let thai = is_thai();
     crate::theme::modal(egui::Id::unique("baseline_compare_dlg")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(900.0);
+        let dlg_w = (ctx.content_rect().width() - 32.0).clamp(300.0, 900.0);
+        ui.set_width(dlg_w);
         ui.label(
             RichText::new(if thai {
                 "เปรียบเทียบแผนงานหลายเวอร์ชัน (Multi-Baseline & Catch-up Plan Compare)"
@@ -445,7 +445,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
         ui.add_space(6.0);
 
         // Snapshot buttons
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(if thai { "บันทึกแผนปัจจุบันเป็น:" } else { "Save current as:" }).strong());
             for (n, lbl_th, lbl_en) in [
                 (0u8, "Baseline 0 (แผนสัญญาเดิม)", "Baseline 0 (Original)"),
@@ -461,7 +461,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
         ui.add_space(4.0);
 
         // Select which baseline to compare
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(if thai { "เลือกแผนเทียบ:" } else { "Compare Current vs:" }).strong());
             for (n, lbl) in [(0u8, "Baseline 0 (Original)"), (1, "Baseline 1 (Rev.1)"), (2, "Baseline 2 (Catch-up)")] {
                 let saved = app.doc.baseline_saved.iter().find(|(b, _)| *b == n).map(|(_, d)| d.format("%d/%m/%Y").to_string());
@@ -500,7 +500,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
             }
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(if thai {
                     format!(
@@ -522,7 +522,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
         // Multi-Baseline S-Curve comparison chart (Selected Baseline vs Current Plan vs Actual)
         let curve = compute_baseline_scurve(&app.doc, st.baseline_num);
         if !rows.is_empty() && curve.len() >= 2 {
-            draw_baseline_scurve_chart(ui, &curve, st.baseline_num, thai);
+            draw_baseline_scurve_chart(ui, &curve, st.baseline_num, (dlg_w - 24.0).max(260.0), thai);
             ui.add_space(6.0);
         }
 
@@ -536,7 +536,7 @@ pub fn baseline_compare_dialog(app: &mut App, ctx: &egui::Context, st: &mut Base
                 .color(theme::text_dim()),
             );
         } else {
-            egui::ScrollArea::vertical().id_salt("bl_cmp_scroll").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt("bl_cmp_scroll").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new("bl_cmp_grid").striped(true).num_columns(6).spacing([10.0, 4.0]).show(ui, |ui| {
                     for h in [
                         if thai { "รายการงาน" } else { "Task" },
@@ -709,9 +709,9 @@ fn compute_baseline_scurve(doc: &Project, baseline_num: u8) -> Vec<CurvePt> {
     pts
 }
 
-fn draw_baseline_scurve_chart(ui: &mut egui::Ui, pts: &[CurvePt], baseline_num: u8, thai: bool) {
+fn draw_baseline_scurve_chart(ui: &mut egui::Ui, pts: &[CurvePt], baseline_num: u8, chart_w: f32, thai: bool) {
     let dark = theme::is_dark();
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(860.0, 155.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(chart_w, 155.0), egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 6.0, if dark { Color32::from_rgb(0x16, 0x1D, 0x24) } else { Color32::from_rgb(0xF7, 0xFB, 0xF8) });
     p.rect_stroke(rect, 6.0, Stroke::new(1.0, if dark { Color32::from_rgb(0x2D, 0x3A, 0x32) } else { Color32::from_rgb(0xCE, 0xDF, 0xD3) }), egui::StrokeKind::Inside);
@@ -729,14 +729,15 @@ fn draw_baseline_scurve_chart(ui: &mut egui::Ui, pts: &[CurvePt], baseline_num: 
     let ly = rect.top() + 12.0;
     let leg_items = [
         (NERAMIT_GOLD, format!("Baseline {baseline_num}")),
-        (NERAMIT_FOREST, if thai { "แผนปัจจุบัน (Current)".to_string() } else { "Current Plan".to_string() }),
-        (Color32::from_rgb(0x1D, 0x4E, 0xD8), if thai { "ผลงานจริง (Actual)".to_string() } else { "Actual".to_string() }),
+        (NERAMIT_FOREST, if thai { "แผนปัจจุบัน".to_string() } else { "Current".to_string() }),
+        (Color32::from_rgb(0x1D, 0x4E, 0xD8), if thai { "จริง (Actual)".to_string() } else { "Actual".to_string() }),
     ];
+    let step_x = (plot.width() / 3.0).clamp(88.0, 165.0);
     let mut lx = plot.left();
     for (col, lbl) in leg_items {
-        p.line_segment([egui::pos2(lx, ly), egui::pos2(lx + 16.0, ly)], Stroke::new(2.5, col));
-        p.text(egui::pos2(lx + 20.0, ly), egui::Align2::LEFT_CENTER, lbl, egui::FontId::proportional(10.5), theme::text_color());
-        lx += 165.0;
+        p.line_segment([egui::pos2(lx, ly), egui::pos2(lx + 14.0, ly)], Stroke::new(2.5, col));
+        p.text(egui::pos2(lx + 18.0, ly), egui::Align2::LEFT_CENTER, lbl, egui::FontId::proportional(10.0), theme::text_color());
+        lx += step_x;
     }
 
     // Horizontal gridlines 0..100%

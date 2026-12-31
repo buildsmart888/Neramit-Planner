@@ -228,7 +228,8 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
     let name_of = |u: Option<u32>| u.and_then(|u| choices.iter().find(|c| c.0 == u)).map(|c| c.1.clone()).unwrap_or_else(|| tr("(none)").to_string());
     crate::theme::modal(egui::Id::unique("payments")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(860.0);
+        let dlg_w = (ctx.content_rect().width() - 32.0).clamp(300.0, 860.0);
+        ui.set_width(dlg_w);
         ui.label(RichText::new(tr("Payment Schedule")).strong().size(14.0));
         ui.add_space(6.0);
         egui::Grid::new("pay_terms").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {

@@ -414,6 +414,13 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
         // auto-save recovery copy + notice when the open file is changed by another program
         this.maintenance_tick();
         global_shortcuts(this, ctx, &mut cmds);
+        let vw = ctx.content_rect().width();
+        if !this.auto_compact_applied && vw > 100.0 {
+            this.auto_compact_applied = true;
+            if vw < 920.0 {
+                this.quick_ribbon_mode = true;
+            }
+        }
         ctx.set_zoom_factor(if this.touch_mode { 1.22 } else { 1.0 });
         this.sync_view_scale();
 
@@ -468,11 +475,15 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                 });
             }
             if this.show_inspector {
+                let vw = ctx.content_rect().width();
+                let insp_def = (vw * 0.85).clamp(240.0, 310.0);
+                let insp_min = (vw * 0.55).clamp(200.0, 260.0);
+                let insp_max = (vw * 0.92).clamp(260.0, 440.0);
                 egui::Panel::right("inspector")
                     .resizable(true)
-                    .default_size(310.0)
-                    .min_size(260.0)
-                    .max_size(440.0)
+                    .default_size(insp_def)
+                    .min_size(insp_min)
+                    .max_size(insp_max)
                     .frame(egui::Frame::NONE)
                     .show(root, |ui| {
                         ux_phase1::inspector_drawer(this, ui, &mut cmds);
@@ -1029,32 +1040,43 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
             } else {
                 area
             };
-            app.grid_width = app.grid_width.clamp(120.0, (area.width() - 160.0).max(120.0));
-            let gx = area.left() + app.grid_width;
-            let gr = Rect::from_min_max(area.min, Pos2::new(gx, area.bottom() - grid::SCROLLBAR));
-            let split = Rect::from_min_max(Pos2::new(gx, area.top()), Pos2::new(gx + 5.0, area.bottom()));
-            let chart = Rect::from_min_max(Pos2::new(split.right(), area.top()), area.max);
-            grid::task_grid(app, ui, gr, cmds);
-            // horizontal filler under the grid (where a scrollbar would be)
-            p.rect_filled(Rect::from_min_max(Pos2::new(area.left(), gr.bottom()), Pos2::new(gx, area.bottom())), 0.0, if theme::is_dark() { theme::surface() } else { Color32::from_rgb(0xF0, 0xF0, 0xF0) });
-            // splitter
-            let sresp = ui.interact(split, ui.scope_id().with("splitter"), Sense::drag());
-            if !(sresp.hovered() || sresp.dragged()) {
-                // the standard divider: light grey with darker edges
-                p.rect_filled(split, 0.0, if theme::is_dark() { theme::surface() } else { theme::SHEET_HEAD_BG });
-                let edge = if theme::is_dark() { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { theme::SHEET_SPLIT_EDGE };
-                p.line_segment([Pos2::new(split.left() + 0.5, split.top()), Pos2::new(split.left() + 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
-                p.line_segment([Pos2::new(split.right() - 0.5, split.top()), Pos2::new(split.right() - 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
+            if app.responsive_pane == 1 {
+                let gr = Rect::from_min_max(area.min, Pos2::new(area.right() - grid::SCROLLBAR, area.bottom()));
+                grid::task_grid(app, ui, gr, cmds);
+                let hh = grid::header_h(app);
+                let vr = Rect::from_min_max(Pos2::new(area.right() - grid::SCROLLBAR, area.top() + hh), area.max);
+                p.rect_filled(Rect::from_min_max(Pos2::new(vr.left(), area.top()), Pos2::new(vr.right(), vr.top())), 0.0, theme::HEADER_BG);
+                grid::vscrollbar(app, ui, vr, area.height() - hh);
+            } else if app.responsive_pane == 2 {
+                gantt::gantt(app, ui, area, cmds);
             } else {
-                p.rect_filled(split, 0.0, if sresp.hovered() || sresp.dragged() { theme::GREEN_LIGHT } else { Color32::from_rgb(0xD8, 0xD8, 0xD8) });
+                app.grid_width = app.grid_width.clamp(120.0, (area.width() - 160.0).max(120.0));
+                let gx = area.left() + app.grid_width;
+                let gr = Rect::from_min_max(area.min, Pos2::new(gx, area.bottom() - grid::SCROLLBAR));
+                let split = Rect::from_min_max(Pos2::new(gx, area.top()), Pos2::new(gx + 5.0, area.bottom()));
+                let chart = Rect::from_min_max(Pos2::new(split.right(), area.top()), area.max);
+                grid::task_grid(app, ui, gr, cmds);
+                // horizontal filler under the grid (where a scrollbar would be)
+                p.rect_filled(Rect::from_min_max(Pos2::new(area.left(), gr.bottom()), Pos2::new(gx, area.bottom())), 0.0, if theme::is_dark() { theme::surface() } else { Color32::from_rgb(0xF0, 0xF0, 0xF0) });
+                // splitter
+                let sresp = ui.interact(split, ui.scope_id().with("splitter"), Sense::drag());
+                if !(sresp.hovered() || sresp.dragged()) {
+                    // the standard divider: light grey with darker edges
+                    p.rect_filled(split, 0.0, if theme::is_dark() { theme::surface() } else { theme::SHEET_HEAD_BG });
+                    let edge = if theme::is_dark() { Color32::from_rgb(0x3D, 0x44, 0x4D) } else { theme::SHEET_SPLIT_EDGE };
+                    p.line_segment([Pos2::new(split.left() + 0.5, split.top()), Pos2::new(split.left() + 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
+                    p.line_segment([Pos2::new(split.right() - 0.5, split.top()), Pos2::new(split.right() - 0.5, split.bottom())], Stroke::new(1.0_f32, edge));
+                } else {
+                    p.rect_filled(split, 0.0, if sresp.hovered() || sresp.dragged() { theme::GREEN_LIGHT } else { Color32::from_rgb(0xD8, 0xD8, 0xD8) });
+                }
+                if sresp.hovered() || sresp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+                }
+                if sresp.dragged() {
+                    app.grid_width += sresp.drag_delta().x;
+                }
+                gantt::gantt(app, ui, chart, cmds);
             }
-            if sresp.hovered() || sresp.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
-            }
-            if sresp.dragged() {
-                app.grid_width += sresp.drag_delta().x;
-            }
-            gantt::gantt(app, ui, chart, cmds);
         }
     }
 }

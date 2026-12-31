@@ -2782,12 +2782,14 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
         FontId::proportional(11.5),
         theme::TEXT_DIM,
     );
-    let left = content.left() + 48.0;
-    let right = (content.right() - 48.0).min(left + 1500.0);
+    let margin = if content.width() < 700.0 { 16.0 } else { 48.0 };
+    let left = content.left() + margin;
+    let right = (content.right() - margin).min(left + 1500.0);
+    let avail_w = (right - left).max(196.0);
     p.text(egui::pos2(left, content.top() + 26.0), Align2::LEFT_CENTER, tr(title), FontId::proportional(22.0), theme::TEXT);
     // "New" section with chevron
     let ny = content.top() + 72.0;
-    let c = egui::pos2(left - 16.0, ny);
+    let c = egui::pos2(left - 12.0, ny);
     p.add(egui::Shape::line(vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.0), c + Vec2::new(4.0, -2.0)], Stroke::new(1.2_f32, theme::TEXT)));
     p.text(egui::pos2(left, ny), Align2::LEFT_CENTER, tr("New"), FontId::proportional(17.0), theme::TEXT);
     if link(ui, egui::pos2(right, ny), "More templates", Align2::RIGHT_CENTER).clicked() {
@@ -2795,11 +2797,15 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
     }
     let all_cards = [(0u8, "Blank Project"), (1, "Construction Project"), (2, "New from existing project"), (3, "Open .mpp / XML file")];
     let cards: &[(u8, &str)] = &all_cards;
+    let card_cols = ((avail_w / 192.0).floor() as usize).clamp(1, 4);
+    let card_rows = cards.len().div_ceil(card_cols);
     for (k, (which, label)) in cards.iter().enumerate() {
-        template_card(ui, egui::pos2(left + k as f32 * 196.0, ny + 22.0), *which, label, k == 0, cmds);
+        let col = k % card_cols;
+        let row = k / card_cols;
+        template_card(ui, egui::pos2(left + col as f32 * 192.0, ny + 22.0 + row as f32 * 160.0), *which, label, k == 0, cmds);
     }
     // Quick-launch strip for all 8 Thai Construction Templates right on the Start Screen (wraps cleanly)
-    let ty = ny + 184.0;
+    let ty = ny + 24.0 + card_rows as f32 * 160.0;
     p.text(egui::pos2(left, ty + 10.0), Align2::LEFT_CENTER, tr("Thai Construction Templates"), theme::bold(12.5), theme::text_color());
     let mut tx = left;
     let mut cur_y = ty + 24.0;

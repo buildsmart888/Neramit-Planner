@@ -138,113 +138,89 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
         app.doc.options.currency_symbol.as_str()
     };
 
-    ui.horizontal_centered(|ui| {
-        ui.add_space(8.0);
-        ui.spacing_mut().item_spacing.x = 6.0;
-
-        kpi_chip(ui, if thai { "แผน" } else { "Plan" }, format!("{plan_pct:.1}%"), if dark { Color32::from_rgb(0x7C, 0xC6, 0x91) } else { NERAMIT_FOREST }, dark);
-        kpi_chip(ui, if thai { "จริง" } else { "Actual" }, format!("{actual_pct:.1}%"), if dark { Color32::from_rgb(0x60, 0xA5, 0xFA) } else { Color32::from_rgb(0x1D, 0x4E, 0xD8) }, dark);
-
-        let var_col = if variance >= -0.05 {
-            if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
-        } else {
-            NERAMIT_RED
-        };
-        kpi_chip(
-            ui,
-            if thai { "ผลต่าง" } else { "Var" },
-            format!("{:+.1}%", variance),
-            var_col,
-            dark,
-        );
-
-        let spi_col = if spi >= 0.98 {
-            if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
-        } else if spi >= 0.85 {
-            NERAMIT_GOLD
-        } else {
-            NERAMIT_RED
-        };
-        kpi_chip(ui, "SPI", format!("{spi:.2}"), spi_col, dark);
-
-        kpi_chip(
-            ui,
-            if thai { "มูลค่า" } else { "Contract" },
-            format_short_money(contract, sym),
-            fg_ink(),
-            dark,
-        );
-
-        let days_str = if days_left >= 0 {
-            if thai { format!("{} วัน", days_left) } else { format!("{}d", days_left) }
-        } else if thai {
-            format!("เลยกำหนด {} วัน", -days_left)
-        } else {
-            format!("Overdue {}d", -days_left)
-        };
-        kpi_chip(
-            ui,
-            if thai { "คงเหลือ" } else { "Left" },
-            days_str,
-            if days_left < 0 { NERAMIT_RED } else { fg_ink() },
-            dark,
-        );
-
-        // Right-aligned UX toggles: Quick Mode + Side Inspector
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    egui::ScrollArea::horizontal().id_salt("kpi_strip_scroll").show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            let insp_lbl = if thai {
-                if app.show_inspector { "ปิด Inspector ▸" } else { "◂ Inspector (แผงขวา)" }
-            } else if app.show_inspector {
-                "Hide Inspector ▸"
-            } else {
-                "◂ Inspector"
-            };
-            let insp_btn = egui::Button::new(
-                RichText::new(insp_lbl)
-                    .size(11.5)
-                    .strong()
-                    .color(if app.show_inspector { Color32::WHITE } else { fg_ink() }),
-            )
-            .fill(if app.show_inspector {
-                NERAMIT_FOREST
-            } else if dark {
-                Color32::from_rgb(0x28, 0x30, 0x3A)
-            } else {
-                Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0, NERAMIT_FOREST))
-            .corner_radius(5.0);
-            if ui.add(insp_btn).clicked() {
-                app.show_inspector = !app.show_inspector;
-            }
+            kpi_chip(ui, if thai { "แผน" } else { "Plan" }, format!("{plan_pct:.1}%"), if dark { Color32::from_rgb(0x7C, 0xC6, 0x91) } else { NERAMIT_FOREST }, dark);
+            kpi_chip(ui, if thai { "จริง" } else { "Actual" }, format!("{actual_pct:.1}%"), if dark { Color32::from_rgb(0x60, 0xA5, 0xFA) } else { Color32::from_rgb(0x1D, 0x4E, 0xD8) }, dark);
 
-            let qm_lbl = if thai {
-                if app.quick_ribbon_mode { "โหมดแถบเต็ม (Ribbon)" } else { "⚡ โหมดก่อสร้างด่วน" }
-            } else if app.quick_ribbon_mode {
-                "Classic Ribbon"
+            let var_col = if variance >= -0.05 {
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
             } else {
-                "⚡ Quick Mode"
+                NERAMIT_RED
             };
-            let qm_btn = egui::Button::new(
-                RichText::new(qm_lbl)
-                    .size(11.5)
-                    .strong()
-                    .color(if app.quick_ribbon_mode { Color32::WHITE } else { fg_ink() }),
-            )
-            .fill(if app.quick_ribbon_mode {
+            kpi_chip(
+                ui,
+                if thai { "ผลต่าง" } else { "Var" },
+                format!("{:+.1}%", variance),
+                var_col,
+                dark,
+            );
+
+            let spi_col = if spi >= 0.98 {
+                if dark { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { NERAMIT_FOREST }
+            } else if spi >= 0.85 {
                 NERAMIT_GOLD
-            } else if dark {
-                Color32::from_rgb(0x28, 0x30, 0x3A)
             } else {
-                Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0, if app.quick_ribbon_mode { NERAMIT_GOLD } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
-            .corner_radius(5.0);
-            if ui.add(qm_btn).clicked() {
-                app.quick_ribbon_mode = !app.quick_ribbon_mode;
+                NERAMIT_RED
+            };
+            kpi_chip(ui, "SPI", format!("{spi:.2}"), spi_col, dark);
+
+            kpi_chip(
+                ui,
+                if thai { "มูลค่า" } else { "Contract" },
+                format_short_money(contract, sym),
+                fg_ink(),
+                dark,
+            );
+
+            let days_str = if days_left >= 0 {
+                if thai { format!("{} วัน", days_left) } else { format!("{}d", days_left) }
+            } else if thai {
+                format!("เลยกำหนด {} วัน", -days_left)
+            } else {
+                format!("Overdue {}d", -days_left)
+            };
+            kpi_chip(
+                ui,
+                if thai { "คงเหลือ" } else { "Left" },
+                days_str,
+                if days_left < 0 { NERAMIT_RED } else { fg_ink() },
+                dark,
+            );
+
+            ui.separator();
+
+            // Responsive Table | Split | Gantt switcher (super handy on mobile/tablet portrait)
+            if matches!(app.view, View::Gantt | View::TrackingGantt) {
+                for (mode, lbl_th, lbl_en) in [(1u8, "ตาราง", "Table"), (0, "แบ่งครึ่ง", "Split"), (2, "Gantt", "Gantt")] {
+                    let active = app.responsive_pane == mode;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if thai { lbl_th } else { lbl_en })
+                                    .size(11.0)
+                                    .strong()
+                                    .color(if active { Color32::WHITE } else { fg_ink() }),
+                            )
+                            .fill(if active {
+                                NERAMIT_FOREST
+                            } else if dark {
+                                Color32::from_rgb(0x28, 0x30, 0x3A)
+                            } else {
+                                Color32::WHITE
+                            })
+                            .stroke(Stroke::new(1.0, if active { NERAMIT_FOREST } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+                            .corner_radius(5.0),
+                        )
+                        .clicked()
+                    {
+                        app.responsive_pane = mode;
+                    }
+                }
+                ui.separator();
             }
 
             let tm_lbl = if thai {
@@ -275,6 +251,59 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
                     app.quick_ribbon_mode = true;
                 }
             }
+
+            let qm_lbl = if thai {
+                if app.quick_ribbon_mode { "โหมดแถบเต็ม (Ribbon)" } else { "⚡ โหมดก่อสร้างด่วน" }
+            } else if app.quick_ribbon_mode {
+                "Classic Ribbon"
+            } else {
+                "⚡ Quick Mode"
+            };
+            let qm_btn = egui::Button::new(
+                RichText::new(qm_lbl)
+                    .size(11.5)
+                    .strong()
+                    .color(if app.quick_ribbon_mode { Color32::WHITE } else { fg_ink() }),
+            )
+            .fill(if app.quick_ribbon_mode {
+                NERAMIT_GOLD
+            } else if dark {
+                Color32::from_rgb(0x28, 0x30, 0x3A)
+            } else {
+                Color32::WHITE
+            })
+            .stroke(Stroke::new(1.0, if app.quick_ribbon_mode { NERAMIT_GOLD } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+            .corner_radius(5.0);
+            if ui.add(qm_btn).clicked() {
+                app.quick_ribbon_mode = !app.quick_ribbon_mode;
+            }
+
+            let insp_lbl = if thai {
+                if app.show_inspector { "ปิด Inspector ▸" } else { "◂ Inspector (แผงขวา)" }
+            } else if app.show_inspector {
+                "Hide Inspector ▸"
+            } else {
+                "◂ Inspector"
+            };
+            let insp_btn = egui::Button::new(
+                RichText::new(insp_lbl)
+                    .size(11.5)
+                    .strong()
+                    .color(if app.show_inspector { Color32::WHITE } else { fg_ink() }),
+            )
+            .fill(if app.show_inspector {
+                NERAMIT_FOREST
+            } else if dark {
+                Color32::from_rgb(0x28, 0x30, 0x3A)
+            } else {
+                Color32::WHITE
+            })
+            .stroke(Stroke::new(1.0, NERAMIT_FOREST))
+            .corner_radius(5.0);
+            if ui.add(insp_btn).clicked() {
+                app.show_inspector = !app.show_inspector;
+            }
+            ui.add_space(8.0);
         });
     });
 }

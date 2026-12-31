@@ -968,6 +968,10 @@ pub struct App {
     pub show_inspector: bool,
     /// Phase 4 UX: Tablet / Touch Friendly Mode (1.22x UI scale + Quick Mode)
     pub touch_mode: bool,
+    /// Phase 8 Responsive: 0 = Split (Table + Gantt), 1 = Table Only, 2 = Gantt Only
+    pub responsive_pane: u8,
+    /// Phase 8 Responsive: ensures narrow-viewport auto Quick Mode runs once
+    pub auto_compact_applied: bool,
 }
 
 impl App {
@@ -1137,6 +1141,8 @@ impl App {
             quick_ribbon_mode: false,
             show_inspector: false,
             touch_mode: false,
+            responsive_pane: 0,
+            auto_compact_applied: false,
         };
         match open {
             Some(p) => app.open_path(p),

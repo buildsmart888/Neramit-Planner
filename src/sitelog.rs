@@ -34,7 +34,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut SiteLogState) -> Opti
     let today = app.status_instant().date();
     crate::theme::modal(egui::Id::unique("site_log_dlg")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(860.0);
+        let dlg_w = (ctx.content_rect().width() - 32.0).clamp(300.0, 860.0);
+        ui.set_width(dlg_w);
         ui.label(RichText::new(tr("Daily Site & Weather Log")).strong().size(15.0));
         ui.add_space(4.0);
 
@@ -100,7 +101,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut SiteLogState) -> Opti
         ui.separator();
 
         let mut remove = None;
-        egui::ScrollArea::vertical().id_salt("sl_scroll").max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::both().id_salt("sl_scroll").max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
             if st.logs.is_empty() {
                 ui.label(RichText::new(tr("No site logs yet. Add a daily log above.")).color(theme::text_dim()));
                 return;

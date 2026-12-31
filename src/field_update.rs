@@ -372,7 +372,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut FieldImportState) -> 
     let mut done = None;
     crate::theme::modal(egui::Id::unique("field_import_dlg")).show(ctx, |ui| {
         crate::theme::dialog_spacing(ui);
-        ui.set_width(780.0);
+        let dlg_w = (ctx.content_rect().width() - 32.0).clamp(300.0, 780.0);
+        ui.set_width(dlg_w);
         ui.label(RichText::new(tr("Import Field Progress Update (Preview Diff)")).strong().size(15.0));
         ui.label(RichText::new(&st.source_name).color(theme::text_dim()));
         ui.add_space(6.0);
@@ -382,7 +383,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut FieldImportState) -> 
             let sel_cnt = st.rows.iter().filter(|r| r.apply).count();
             ui.label(RichText::new(trf("Selected {} of {} task updates", &[&sel_cnt.to_string(), &st.rows.len().to_string()])).color(theme::accent()).strong());
             ui.add_space(4.0);
-            egui::ScrollArea::vertical().id_salt("fi_scroll").max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt("fi_scroll").max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new("fi_grid").striped(true).num_columns(5).spacing([10.0, 4.0]).show(ui, |ui| {
                     for h in ["Apply", "Task", "Old %", "New %", "Site Note"] {
                         ui.label(RichText::new(tr(h)).strong());
