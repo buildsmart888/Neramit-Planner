@@ -2586,6 +2586,64 @@ fn template_card(ui: &mut Ui, pos: egui::Pos2, which: u8, label: &str, selected:
                 p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, teal);
             }
         }
+        14 => {
+            // Steel Factory & Warehouse: sawtooth/gable warehouse + steel-blue bars
+            let cx = th.left() + 30.0;
+            p.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(cx, th.top() + 18.0), egui::pos2(cx + 22.0, th.top() + 30.0), egui::pos2(cx - 22.0, th.top() + 30.0)],
+                slate,
+                Stroke::NONE,
+            ));
+            p.rect_filled(Rect::from_min_size(egui::pos2(cx - 20.0, th.top() + 30.0), Vec2::new(40.0, 38.0)), 1.0, Color32::from_rgb(0xCB, 0xD5, 0xE1));
+            p.rect_filled(Rect::from_min_size(egui::pos2(cx - 9.0, th.top() + 46.0), Vec2::new(18.0, 22.0)), 1.0, slate);
+            for (k, (x, w)) in [(58.0, 28.0), (66.0, 30.0), (74.0, 26.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, slate);
+            }
+        }
+        15 => {
+            // Low-Rise Condo (8F): tall emerald residential block with 8 window rows
+            p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + 14.0, th.top() + 10.0), Vec2::new(34.0, 66.0)), 2.0, green);
+            for row in 0..6 {
+                for col in 0..3 {
+                    p.rect_filled(
+                        Rect::from_min_size(egui::pos2(th.left() + 18.0 + col as f32 * 9.5, th.top() + 15.0 + row as f32 * 9.5), Vec2::new(6.5, 5.5)),
+                        0.5,
+                        Color32::from_rgb(0xDC, 0xFC, 0xE7),
+                    );
+                }
+            }
+            for (k, (x, w)) in [(56.0, 28.0), (64.0, 32.0), (72.0, 28.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, green);
+            }
+        }
+        16 => {
+            // Shophouse Renovation: 3-story storefront with awning + warm gold bars
+            let b = Rect::from_min_size(egui::pos2(th.left() + 14.0, th.top() + 14.0), Vec2::new(34.0, 60.0));
+            p.rect_filled(b, 2.0, Color32::from_rgb(0xFE, 0xF3, 0xC7));
+            p.rect_stroke(b, 2.0, Stroke::new(1.5, amber), egui::StrokeKind::Inside);
+            p.rect_filled(Rect::from_min_size(egui::pos2(b.left() + 3.0, b.top() + 32.0), Vec2::new(28.0, 7.0)), 1.0, amber);
+            p.rect_filled(Rect::from_min_size(egui::pos2(b.left() + 9.0, b.top() + 45.0), Vec2::new(16.0, 27.0)), 1.0, Color32::from_rgb(0x92, 0x40, 0x0E));
+            for (k, (x, w)) in [(56.0, 24.0), (64.0, 30.0), (74.0, 26.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, amber);
+            }
+        }
+        17 => {
+            // Solar Rooftop EPC: blue PV panel grid + sun + teal bars
+            let panel = Rect::from_min_size(egui::pos2(th.left() + 12.0, th.top() + 26.0), Vec2::new(38.0, 42.0));
+            p.rect_filled(panel, 2.0, blue);
+            for r in 1..3 {
+                let y = panel.top() + r as f32 * 14.0;
+                p.line_segment([egui::pos2(panel.left(), y), egui::pos2(panel.right(), y)], Stroke::new(1.0, Color32::from_rgb(0xBF, 0xDB, 0xFE)));
+            }
+            for c in 1..3 {
+                let x = panel.left() + c as f32 * 12.6;
+                p.line_segment([egui::pos2(x, panel.top()), egui::pos2(x, panel.bottom())], Stroke::new(1.0, Color32::from_rgb(0xBF, 0xDB, 0xFE)));
+            }
+            p.circle_filled(egui::pos2(th.left() + 44.0, th.top() + 16.0), 6.0, amber);
+            for (k, (x, w)) in [(58.0, 28.0), (66.0, 30.0), (74.0, 26.0)].iter().enumerate() {
+                p.rect_filled(Rect::from_min_size(egui::pos2(th.left() + x, th.top() + 18.0 + k as f32 * 18.0), Vec2::new(*w, 9.0)), 2.0, teal);
+            }
+        }
         _ => {}
     }
     p.text(egui::pos2(card.center().x, card.bottom() - 26.0), Align2::CENTER_CENTER, tr(label), FontId::proportional(12.0), theme::text_color());
@@ -2732,17 +2790,19 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
     for (k, (which, label)) in cards.iter().enumerate() {
         template_card(ui, egui::pos2(left + k as f32 * 196.0, ny + 22.0), *which, label, k == 0, cmds);
     }
-    // Quick-launch strip for the 4 Thai Construction Templates right on the Start Screen
+    // Quick-launch strip for all 8 Thai Construction Templates right on the Start Screen (wraps cleanly)
     let ty = ny + 184.0;
-    p.text(egui::pos2(left, ty + 13.0), Align2::LEFT_CENTER, tr("Thai Construction Templates"), theme::bold(12.5), theme::text_color());
-    let mut tx = left + 186.0;
+    p.text(egui::pos2(left, ty + 10.0), Align2::LEFT_CENTER, tr("Thai Construction Templates"), theme::bold(12.5), theme::text_color());
+    let mut tx = left;
+    let mut cur_y = ty + 24.0;
     for spec in crate::templates::TEMPLATES {
         let label = tr(spec.name);
-        let w = (label.chars().count() as f32 * 7.4 + 28.0).clamp(130.0, 210.0);
-        if tx + w > right {
-            break;
+        let w = (label.chars().count() as f32 * 7.2 + 28.0).clamp(138.0, 236.0);
+        if tx > left && tx + w > right {
+            tx = left;
+            cur_y += 32.0;
         }
-        let r = Rect::from_min_size(egui::pos2(tx, ty), Vec2::new(w, 26.0));
+        let r = Rect::from_min_size(egui::pos2(tx, cur_y), Vec2::new(w, 26.0));
         let resp = ui.interact(r, ui.scope_id().with(("home_tpl", spec.id)), Sense::click());
         let bg = if resp.hovered() {
             theme::ACCENT
@@ -2761,7 +2821,7 @@ fn home_page(app: &mut App, ui: &mut Ui, content: Rect, cmds: &mut Vec<Cmd>, tit
         tx += w + 8.0;
     }
     // Recent / Favorites + search
-    let py = ny + 224.0;
+    let py = cur_y + 42.0;
     if pill(ui, Rect::from_min_size(egui::pos2(left, py), Vec2::new(76.0, 30.0)), "Recent", !app.home_favorites) {
         app.home_favorites = false;
     }
