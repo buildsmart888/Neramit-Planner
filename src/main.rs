@@ -64,6 +64,7 @@ mod sitelog;
 mod field_update;
 mod montecarlo;
 mod ux_phase1;
+mod submittals;
 mod portfolio;
 mod platform;
 mod alerts;

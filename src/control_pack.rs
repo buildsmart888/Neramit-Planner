@@ -1298,6 +1298,14 @@ tr.tot td {{ background: #e4f2e8; font-weight: 700; color: #14532d; }}
         out.push_str("</tbody></table>");
     }
     out.push_str("<div class='ftr'><span>Neramit Planner — 3-Week Look-Ahead &amp; Last Planner</span><span>Sheet 4 of 4 — 3-Week Plan</span></div></div>\n</body></html>");
+    let logo = crate::submittals::logo_img_html(doc, 36);
+    if !logo.is_empty() {
+        out = out.replace(
+            "<div class=\"hdr\">\n  <div><span class=\"badge\">",
+            &format!("<div class=\"hdr\">\n  <div style=\"display:flex;align-items:center;\">{logo}<div><span class=\"badge\">"),
+        );
+        out = out.replace("</div></div>\n  <div class=\"kpis\">", "</div></div></div>\n  <div class=\"kpis\">");
+    }
     out
 }
 

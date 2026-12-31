@@ -14,6 +14,7 @@ pub enum PickKind {
     CompareProject,
     FieldImport,
     PortfolioAdd,
+    CompanyLogo,
 }
 
 /// Completed file upload waiting to be consumed on the next egui frame.

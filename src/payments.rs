@@ -674,8 +674,7 @@ tr.total td{{font-weight:700;background:#ecfdf5;font-size:14px}}
 <body>
 <div class="toolbar"><button onclick="window.print()">{print_btn}</button></div>
 <div class="sheet">
-  <h1>{heading}</h1>
-  <div style="font-size:13px;color:#4b5563">{proj}</div>
+  <div style="display:flex;align-items:center;margin-bottom:4px;">{logo}<div><h1>{heading}</h1><div style="font-size:13px;color:#4b5563">{proj}</div></div></div>
   <div class="meta">
     <div><strong>{l_comp}:</strong> {company}</div>
     <div><strong>{l_date}:</strong> {status_d}</div>
@@ -721,6 +720,7 @@ tr.total td{{font-weight:700;background:#ecfdf5;font-size:14px}}
 </body>
 </html>"#,
         lang = if thai { "th" } else { "en" },
+        logo = crate::submittals::logo_img_html(doc, 46),
         heading = heading,
         print_btn = print_btn,
         proj = html_esc(title),

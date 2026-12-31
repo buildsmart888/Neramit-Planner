@@ -69,6 +69,26 @@
       font-size: 13px;
       color: #64748b;
     }
+    .prog-wrap {
+      width: 260px;
+      height: 8px;
+      background: #dcebe0;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .prog-fill {
+      width: 8%;
+      height: 100%;
+      background: linear-gradient(90deg, #1E5F30, #2e8b47);
+      border-radius: 99px;
+      transition: width 0.15s ease-out;
+    }
+    .prog-text {
+      font-size: 12px;
+      font-weight: 600;
+      color: #1E5F30;
+      font-variant-numeric: tabular-nums;
+    }
   </style>
 </head>
 <body>
@@ -77,10 +97,56 @@
   <div id="loading_screen">
     <div class="spinner"></div>
     <div class="brand">Neramit Planner</div>
-    <div class="subtitle">กำลังโหลด WebAssembly Engine &amp; ฟอนต์ภาษาไทย...</div>
+    <div class="subtitle" id="loading_sub">กำลังโหลด WebAssembly Engine &amp; ฟอนต์ภาษาไทย...</div>
+    <div class="prog-wrap"><div class="prog-fill" id="loading_bar"></div></div>
+    <div class="prog-text" id="loading_pct">กำลังเตรียมความพร้อม...</div>
   </div>
 
   <script>
+    // Streaming WASM download progress bar interceptor (Phase 5)
+    (function () {
+      const origFetch = window.fetch;
+      if (!origFetch) return;
+      window.fetch = async function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const res = await origFetch(input, init);
+        if (!url.includes('.wasm') || !res.body) return res;
+        const total = Number(res.headers.get('content-length') || 0);
+        const bar = document.getElementById('loading_bar');
+        const pctEl = document.getElementById('loading_pct');
+        const subEl = document.getElementById('loading_sub');
+        const reader = res.body.getReader();
+        let received = 0;
+        const stream = new ReadableStream({
+          async start(controller) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                if (bar) bar.style.width = '100%';
+                if (pctEl) pctEl.textContent = '100% — กำลังเริ่มระบบ...';
+                if (subEl) subEl.textContent = 'กำลังตั้งค่าฟอนต์ภาษาไทยและพื้นที่ทำงาน...';
+                controller.close();
+                break;
+              }
+              received += value.byteLength;
+              const mb = (received / (1024 * 1024)).toFixed(1);
+              if (total > 0) {
+                const pct = Math.min(99, Math.round((received / total) * 100));
+                const totalMb = (total / (1024 * 1024)).toFixed(1);
+                if (bar) bar.style.width = pct + '%';
+                if (pctEl) pctEl.textContent = `${pct}% (${mb} / ${totalMb} MB)`;
+              } else {
+                if (bar) bar.style.width = Math.min(92, 15 + received / 120000) + '%';
+                if (pctEl) pctEl.textContent = `ดาวน์โหลดแล้ว ${mb} MB...`;
+              }
+              controller.enqueue(value);
+            }
+          }
+        });
+        return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers });
+      };
+    })();
+
     // IndexedDB Multi-Project & Template Storage for Neramit Planner Web (Phase 3)
     (function () {
       const DB_NAME = 'NeramitPlannerDB';

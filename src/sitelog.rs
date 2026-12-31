@@ -285,10 +285,10 @@ pub fn export_eot_claim_html(doc: &crate::model::Project, logs: &[SiteLogEntry],
 <body>
 <div class="sheet">
   <div class="top">
-    <div>
+    <div style="display:flex;align-items:center;">{logo}<div>
       <h1>{heading}</h1>
       <div class="sub">{proj}</div>
-    </div>
+    </div></div>
     <button class="print-btn" onclick="window.print()">{print_btn}</button>
   </div>
   <div class="meta">
@@ -331,6 +331,7 @@ pub fn export_eot_claim_html(doc: &crate::model::Project, logs: &[SiteLogEntry],
 </body>
 </html>"#,
         lang = if thai { "th" } else { "en" },
+        logo = crate::submittals::logo_img_html(doc, 46),
         heading = if thai { "รายงานสรุปผลกระทบจากฝนตกและขอขยายอายุสัญญา (EOT Claim)" } else { "Weather Delay & Extension of Time (EOT) Claim Report" },
         proj = html_esc(title),
         print_btn = if thai { "พิมพ์ / Save PDF" } else { "Print / Save PDF" },

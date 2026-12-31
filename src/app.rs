@@ -5371,6 +5371,16 @@ impl App {
                         }
                     }
                 }
+                crate::web_io::PickKind::CompanyLogo => {
+                    self.doc.company_logo_data_url = crate::submittals::bytes_to_data_url(&file.name, &file.bytes);
+                    self.dirty = true;
+                    let thai = crate::i18n::is_thai();
+                    self.status = if thai {
+                        format!("อัปโหลดโลโก้บริษัท ({}) เรียบร้อย — แสดงบนหัวเอกสารพิมพ์ทุกฉบับ", file.name)
+                    } else {
+                        format!("Loaded company logo ({}) for all print headers", file.name)
+                    };
+                }
             }
         }
         ctx.request_repaint();

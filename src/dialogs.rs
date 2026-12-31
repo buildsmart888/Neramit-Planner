@@ -261,6 +261,10 @@ pub enum Dialog {
     Risks(crate::risks::RiskState),
     /// Daily Site & Weather Log
     SiteLog(crate::sitelog::SiteLogState),
+    /// Submittal & Shop Drawing / Material Approval Tracker
+    Submittals(crate::submittals::SubmittalState),
+    /// Multi-Baseline / Catch-up Plan Compare
+    BaselineCompare(crate::submittals::BaselineCompareState),
     /// Field Progress Update JSON Preview Diff
     FieldImport(crate::field_update::FieldImportState),
     /// Monte Carlo / PERT Schedule Risk Simulation
@@ -2921,6 +2925,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Dialog::SiteLog(mut st) => match crate::sitelog::dialog(app, ctx, &mut st) {
             Some(_) => keep = false,
             None => next = Some(Dialog::SiteLog(st)),
+        },
+        Dialog::Submittals(mut st) => match crate::submittals::submittals_dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::Submittals(st)),
+        },
+        Dialog::BaselineCompare(mut st) => match crate::submittals::baseline_compare_dialog(app, ctx, &mut st) {
+            Some(_) => keep = false,
+            None => next = Some(Dialog::BaselineCompare(st)),
         },
         Dialog::FieldImport(mut st) => match crate::field_update::dialog(app, ctx, &mut st) {
             Some(_) => keep = false,

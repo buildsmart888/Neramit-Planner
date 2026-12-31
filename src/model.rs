@@ -1380,6 +1380,102 @@ pub struct Project {
     /// Last Planner Make-Ready Constraint & Action Log (ทะเบียนปลดล็อกอุปสรรคก่อนเข้าทำหน้างาน).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<ConstraintItem>,
+    /// Optional embedded company logo (`data:image/png;base64,...`) shown on print/HTML headers.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub company_logo_data_url: String,
+    /// Shop Drawing & Material Submittal Approval Tracker (ทะเบียนขออนุมัติแบบและวัสดุ).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub submittals: Vec<SubmittalItem>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SubmittalKind {
+    #[default]
+    ShopDrawing,
+    Material,
+    MethodStatement,
+    AsBuilt,
+}
+
+impl SubmittalKind {
+    pub fn label(self, thai: bool) -> &'static str {
+        match (self, thai) {
+            (Self::ShopDrawing, true) => "แบบก่อสร้าง (Shop Dwg)",
+            (Self::ShopDrawing, false) => "Shop Drawing",
+            (Self::Material, true) => "วัสดุ (Material)",
+            (Self::Material, false) => "Material Approval",
+            (Self::MethodStatement, true) => "ขั้นตอนทำงาน (Method)",
+            (Self::MethodStatement, false) => "Method Statement",
+            (Self::AsBuilt, true) => "แบบสร้างจริง (As-Built)",
+            (Self::AsBuilt, false) => "As-Built Drawing",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SubmittalStatus {
+    #[default]
+    Draft,
+    Submitted,
+    ReviseResubmit,
+    ApprovedWithComment,
+    Approved,
+}
+
+impl SubmittalStatus {
+    pub fn label(self, thai: bool) -> &'static str {
+        match (self, thai) {
+            (Self::Draft, true) => "เตรียมส่ง",
+            (Self::Draft, false) => "Draft",
+            (Self::Submitted, true) => "รออนุมัติ",
+            (Self::Submitted, false) => "Submitted",
+            (Self::ReviseResubmit, true) => "ส่งแก้ไขใหม่",
+            (Self::ReviseResubmit, false) => "Revise & Resubmit",
+            (Self::ApprovedWithComment, true) => "อนุมัติมีเงื่อนไข",
+            (Self::ApprovedWithComment, false) => "Approved w/ Comment",
+            (Self::Approved, true) => "อนุมัติแล้ว",
+            (Self::Approved, false) => "Approved",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Draft => Self::Submitted,
+            Self::Submitted => Self::Approved,
+            Self::Approved => Self::ApprovedWithComment,
+            Self::ApprovedWithComment => Self::ReviseResubmit,
+            Self::ReviseResubmit => Self::Draft,
+        }
+    }
+
+    /// Map submittal status to Make-Ready state (0 = Ready, 1 = Wait, 2 = Blocked).
+    pub fn to_make_ready(self) -> u8 {
+        match self {
+            Self::Approved | Self::ApprovedWithComment => 0,
+            Self::Draft | Self::Submitted => 1,
+            Self::ReviseResubmit => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubmittalItem {
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub kind: SubmittalKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub discipline: String,
+    #[serde(default)]
+    pub due_date: String,
+    #[serde(default)]
+    pub status: SubmittalStatus,
+    #[serde(default)]
+    pub task_uid: Option<u32>,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// 4-Point Make-Ready status per task for 3-Week Look-Ahead: 0 = Ready (พร้อม), 1 = Wait (รอ), 2 = Blocked (ติดขัด).
@@ -2003,6 +2099,8 @@ impl Project {
             forecast: ForecastPlan { show_scurve: true, ..Default::default() },
             make_ready: std::collections::BTreeMap::new(),
             constraints: Vec::new(),
+            company_logo_data_url: String::new(),
+            submittals: Vec::new(),
         }
     }
 

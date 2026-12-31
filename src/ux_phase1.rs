@@ -379,8 +379,18 @@ pub fn quick_mode_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             if quick_btn(ui, "Site Log / EOT", false, NERAMIT_FOREST) {
                 crate::sitelog::open(app);
             }
+            if quick_btn(ui, if thai { "แบบ/วัสดุ (Submittals)" } else { "Submittals" }, false, NERAMIT_FOREST) {
+                crate::submittals::open_submittals(app);
+            }
+            if quick_btn(ui, if thai { "เทียบ Baseline" } else { "Baselines" }, false, NERAMIT_FOREST) {
+                crate::submittals::open_baseline_compare(app);
+            }
             if quick_btn(ui, if thai { "+ วันหยุดไทย" } else { "+ TH Holidays" }, false, NERAMIT_GOLD) {
                 crate::thai_holidays::apply_to_project(app);
+            }
+            let has_logo = !app.doc.company_logo_data_url.is_empty();
+            if quick_btn(ui, if thai { if has_logo { "โลโก้บริษัท ✓" } else { "+ โลโก้บริษัท" } } else if has_logo { "Logo ✓" } else { "+ Logo" }, has_logo, NERAMIT_GOLD) {
+                crate::submittals::pick_company_logo(app);
             }
             ui.separator();
 
@@ -853,8 +863,10 @@ pub fn export_mobile_snapshot_html(app: &App) -> String {
 </head>
 <body>
 <header>
-  <h1>{proj}</h1>
-  <div class="meta">{l_owner}: {owner} &nbsp;•&nbsp; {l_date}: {status_d}</div>
+  <div style="display:flex;align-items:center;">{logo}<div>
+    <h1>{proj}</h1>
+    <div class="meta">{l_owner}: {owner} &nbsp;•&nbsp; {l_date}: {status_d}</div>
+  </div></div>
 </header>
 <main>
   <div class="kpis">
@@ -881,6 +893,7 @@ pub fn export_mobile_snapshot_html(app: &App) -> String {
 </body>
 </html>"#,
         lang = if thai { "th" } else { "en" },
+        logo = crate::submittals::logo_img_html(doc, 40),
         proj = html_esc(title),
         l_owner = if thai { "เจ้าของโครงการ" } else { "Owner" },
         owner = html_esc(if doc.owner.trim().is_empty() { "-" } else { doc.owner.trim() }),
