@@ -413,6 +413,7 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
         // auto-save recovery copy + notice when the open file is changed by another program
         this.maintenance_tick();
         global_shortcuts(this, ctx, &mut cmds);
+        ctx.set_zoom_factor(if this.touch_mode { 1.22 } else { 1.0 });
         this.sync_view_scale();
 
         egui::Panel::top("titlebar").exact_size(ribbon::TITLE_H).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {

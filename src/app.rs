@@ -966,6 +966,8 @@ pub struct App {
     pub quick_ribbon_mode: bool,
     /// Phase 1 UX: Live Side Inspector Drawer on the right
     pub show_inspector: bool,
+    /// Phase 4 UX: Tablet / Touch Friendly Mode (1.22x UI scale + Quick Mode)
+    pub touch_mode: bool,
 }
 
 impl App {
@@ -1134,6 +1136,7 @@ impl App {
             show_quick_bar: true,
             quick_ribbon_mode: false,
             show_inspector: false,
+            touch_mode: false,
         };
         match open {
             Some(p) => app.open_path(p),
@@ -5340,15 +5343,21 @@ impl App {
                     crate::compare::compare_with_bytes(self, &file.name, &file.bytes);
                 }
                 crate::web_io::PickKind::FieldImport => {
-                    match String::from_utf8(file.bytes)
-                        .map_err(|e| e.to_string())
-                        .and_then(|s| crate::field_update::parse_and_diff(&self.doc, &s))
-                    {
-                        Ok(rows) => {
-                            self.dialog = Some(Dialog::FieldImport(crate::field_update::FieldImportState {
-                                source_name: file.name,
-                                rows,
-                            }));
+                    match String::from_utf8(file.bytes).map_err(|e| e.to_string()) {
+                        Ok(s) => {
+                            let added_log = crate::field_update::import_site_log_from_json(&mut self.doc, &s);
+                            match crate::field_update::parse_and_diff(&self.doc, &s) {
+                                Ok(rows) => {
+                                    if added_log {
+                                        self.dirty = true;
+                                    }
+                                    self.dialog = Some(Dialog::FieldImport(crate::field_update::FieldImportState {
+                                        source_name: file.name,
+                                        rows,
+                                    }));
+                                }
+                                Err(e) => self.show_error(e),
+                            }
                         }
                         Err(e) => self.show_error(e),
                     }

@@ -246,6 +246,35 @@ pub fn kpi_strip(app: &mut App, ui: &mut Ui, _cmds: &mut Vec<Cmd>) {
             if ui.add(qm_btn).clicked() {
                 app.quick_ribbon_mode = !app.quick_ribbon_mode;
             }
+
+            let tm_lbl = if thai {
+                if app.touch_mode { "แท็บเล็ต: เปิด" } else { "โหมดแท็บเล็ต" }
+            } else if app.touch_mode {
+                "Touch: ON"
+            } else {
+                "Touch Mode"
+            };
+            let tm_btn = egui::Button::new(
+                RichText::new(tm_lbl)
+                    .size(11.5)
+                    .strong()
+                    .color(if app.touch_mode { Color32::WHITE } else { fg_ink() }),
+            )
+            .fill(if app.touch_mode {
+                Color32::from_rgb(0x0D, 0x94, 0x88)
+            } else if dark {
+                Color32::from_rgb(0x28, 0x30, 0x3A)
+            } else {
+                Color32::WHITE
+            })
+            .stroke(Stroke::new(1.0, if app.touch_mode { Color32::from_rgb(0x0D, 0x94, 0x88) } else { Color32::from_rgb(0xA6, 0xB8, 0xAC) }))
+            .corner_radius(5.0);
+            if ui.add(tm_btn).clicked() {
+                app.touch_mode = !app.touch_mode;
+                if app.touch_mode {
+                    app.quick_ribbon_mode = true;
+                }
+            }
         });
     });
 }
@@ -357,6 +386,14 @@ pub fn quick_mode_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
 
             if quick_btn(ui, if thai { "ส่งออก 4-Sheet (.html)" } else { "4-Sheet Pack (.html)" }, true, NERAMIT_FOREST) {
                 app.cmd_export_4sheet_html();
+            }
+            if quick_btn(ui, if thai { "ฟอร์มโฟร์แมน (.html)" } else { "Field Form (.html)" }, false, NERAMIT_FOREST) {
+                let html = crate::field_update::export_field_form_html(&app.doc, app.status_instant().date(), thai);
+                save_html_file(app, "Field-Update-Form.html", html);
+            }
+            if quick_btn(ui, if thai { "สรุปส่ง LINE (.html)" } else { "Mobile Snapshot (.html)" }, false, Color32::from_rgb(0x06, 0x94, 0x45)) {
+                let html = export_mobile_snapshot_html(app);
+                save_html_file(app, "Executive-Mobile-Snapshot.html", html);
             }
             ui.add_space(8.0);
         });
@@ -684,4 +721,203 @@ pub fn inspector_drawer(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     if need_reschedule {
         let _ = crate::schedule::schedule(&mut app.doc);
     }
+}
+
+fn save_html_file(app: &mut App, fname: &str, html: String) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        match crate::web_io::download_bytes(fname, "text/html;charset=utf-8", html.as_bytes()) {
+            Ok(()) => app.status = format!("Exported {fname}"),
+            Err(e) => app.status = format!("Export failed: {e}"),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(p) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(fname).save_file() {
+        match std::fs::write(&p, html) {
+            Ok(()) => app.status = format!("Exported {}", p.display()),
+            Err(e) => app.status = format!("Export failed: {e}"),
+        }
+    }
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Generate a lightweight, mobile-first Read-Only Executive Snapshot (.html)
+/// designed for sharing directly in LINE groups with Owners and Consultants.
+pub fn export_mobile_snapshot_html(app: &App) -> String {
+    let thai = is_thai();
+    let doc = &app.doc;
+    let status = doc.status_date.unwrap_or_else(|| Local::now().date_naive());
+    let (plan_pct, actual_pct, variance, spi, contract, days_left) = compute_kpis(app);
+    let sym = if doc.options.currency_symbol.is_empty() { "฿" } else { doc.options.currency_symbol.as_str() };
+    let title = if doc.title.trim().is_empty() {
+        if thai { "โครงการก่อสร้าง" } else { "Construction Project" }
+    } else {
+        doc.title.trim()
+    };
+
+    // Payment progress
+    let paid_pct: f64 = doc.payments.items.iter().filter(|i| i.paid).map(|i| i.percent).sum();
+    let paid_cnt = doc.payments.items.iter().filter(|i| i.paid).count();
+    let total_pay = doc.payments.items.len();
+
+    // Active / upcoming tasks (next 21 days or in progress)
+    let horizon = status + chrono::Duration::days(21);
+    let mut task_cards = String::new();
+    for t in doc.tasks.iter().filter(|t| t.active && !t.is_summary && t.percent_complete < 100 && t.start <= horizon).take(12) {
+        let mr = doc.make_ready.get(&t.uid).cloned().unwrap_or_default();
+        let mr_ok = mr.is_all_ready();
+        let badge = if mr_ok {
+            format!("<span class=\"b ok\">{}</span>", if thai { "Make-Ready พร้อม" } else { "Ready" })
+        } else {
+            format!("<span class=\"b warn\">{}</span>", if thai { "รอความพร้อม" } else { "Action Needed" })
+        };
+        let crit = if t.critical {
+            format!("<span class=\"b red\">{}</span>", if thai { "งานวิกฤต" } else { "Critical" })
+        } else {
+            String::new()
+        };
+        task_cards.push_str(&format!(
+            "<div class=\"tcard\"><div class=\"trow\"><strong>{}</strong><span class=\"pct\">{}%</span></div><div class=\"sub\">{} → {} {crit} {badge}</div><div class=\"bar\"><div class=\"fill\" style=\"width:{}%\"></div></div></div>\n",
+            html_esc(t.name.trim()),
+            t.percent_complete,
+            t.start.format("%d/%m/%Y"),
+            t.finish.format("%d/%m/%Y"),
+            t.percent_complete.min(100),
+        ));
+    }
+    if task_cards.is_empty() {
+        task_cards.push_str(&format!(
+            "<div class=\"sub\">{}</div>",
+            if thai { "ไม่มีงานค้างในช่วง 21 วันข้างหน้า" } else { "No pending tasks in the next 21 days" }
+        ));
+    }
+
+    // Open constraints
+    let mut cons_html = String::new();
+    for c in doc.constraints.iter().filter(|c| c.status != crate::model::ConstraintStatus::Ready).take(8) {
+        cons_html.push_str(&format!(
+            "<div class=\"crow\"><strong>[{}] {}</strong> — {} <span class=\"sub\">({} · {})</span></div>\n",
+            html_esc(&c.code),
+            html_esc(&c.zone),
+            html_esc(&c.issue),
+            html_esc(&c.owner),
+            html_esc(&c.due_date),
+        ));
+    }
+    if cons_html.is_empty() {
+        cons_html.push_str(&format!(
+            "<div class=\"sub\">{}</div>",
+            if thai { "ไม่มีอุปสรรคค้างดำเนินการ" } else { "No open site constraints" }
+        ));
+    }
+
+    format!(
+        r#"<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{proj} — Executive Snapshot</title>
+<style>
+  body{{font-family:'Sarabun','Noto Sans Thai','Segoe UI',system-ui,sans-serif;margin:0;background:#f3f6f4;color:#1b2a1e}}
+  header{{background:linear-gradient(135deg,#1E5F30,#144221);color:#fff;padding:18px 16px}}
+  header h1{{margin:0;font-size:18px;line-height:1.3}}
+  header .meta{{margin-top:6px;font-size:12px;opacity:.9}}
+  main{{max-width:680px;margin:0 auto;padding:14px 12px 36px}}
+  .kpis{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}}
+  .kpi{{background:#fff;border-radius:10px;padding:12px;border:1px solid #d5e3d9;box-shadow:0 1px 3px rgba(0,0,0,.05)}}
+  .kpi .lbl{{font-size:11.5px;color:#526658}}
+  .kpi .val{{font-size:21px;font-weight:800;color:#1E5F30;margin-top:2px}}
+  .kpi .sub{{font-size:11.5px;color:#64748b;margin-top:2px}}
+  .card{{background:#fff;border-radius:10px;padding:14px;border:1px solid #d5e3d9;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.05)}}
+  .card h2{{margin:0 0 10px;font-size:14.5px;color:#1E5F30}}
+  .tcard{{padding:8px 0;border-bottom:1px solid #edf2ee}}
+  .tcard:last-child{{border-bottom:none}}
+  .trow{{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}}
+  .pct{{font-weight:700;color:#1E5F30}}
+  .sub{{font-size:11.5px;color:#64748b;margin-top:2px}}
+  .bar{{height:7px;background:#e4ede6;border-radius:99px;overflow:hidden;margin-top:6px}}
+  .fill{{height:100%;background:#1E5F30;border-radius:99px}}
+  .fill.gold{{background:#D99B1E}}
+  .b{{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10.5px;font-weight:700;margin-left:4px}}
+  .b.ok{{background:#E6F4EA;color:#1E5F30}}
+  .b.warn{{background:#FEF3C7;color:#92400E}}
+  .b.red{{background:#FDECEC;color:#C62828}}
+  .crow{{font-size:13px;padding:6px 0;border-bottom:1px solid #edf2ee}}
+  .crow:last-child{{border-bottom:none}}
+  footer{{text-align:center;font-size:11px;color:#64748b;margin-top:18px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>{proj}</h1>
+  <div class="meta">{l_owner}: {owner} &nbsp;•&nbsp; {l_date}: {status_d}</div>
+</header>
+<main>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">{l_plan} / {l_act}</div><div class="val">{actual_pct:.1}%</div><div class="sub">{l_plan}: {plan_pct:.1}% ({var:+.1}%)</div></div>
+    <div class="kpi"><div class="lbl">SPI ({l_perf})</div><div class="val" style="color:{spi_col}">{spi:.2}</div><div class="sub">{days_txt}</div></div>
+    <div class="kpi"><div class="lbl">{l_contract}</div><div class="val">{contract_str}</div><div class="sub">{l_finish}: {fin_d}</div></div>
+    <div class="kpi"><div class="lbl">{l_pay}</div><div class="val">{paid_pct:.0}%</div><div class="sub">{paid_cnt}/{total_pay} {l_inst}</div></div>
+  </div>
+  <div class="card">
+    <h2>{l_pay_bar}</h2>
+    <div class="bar" style="height:12px;"><div class="fill gold" style="width:{paid_pct:.1}%"></div></div>
+    <div class="sub" style="margin-top:6px;">{l_contractor}: {contractor} &nbsp;|&nbsp; {l_loc}: {location}</div>
+  </div>
+  <div class="card">
+    <h2>{l_upcoming}</h2>
+    {task_cards}
+  </div>
+  <div class="card">
+    <h2>{l_cons}</h2>
+    {cons_html}
+  </div>
+  <footer>Generated by Neramit Planner • Read-Only Mobile Executive Snapshot</footer>
+</main>
+</body>
+</html>"#,
+        lang = if thai { "th" } else { "en" },
+        proj = html_esc(title),
+        l_owner = if thai { "เจ้าของโครงการ" } else { "Owner" },
+        owner = html_esc(if doc.owner.trim().is_empty() { "-" } else { doc.owner.trim() }),
+        l_date = if thai { "อัปเดต ณ วันที่" } else { "As of" },
+        status_d = status.format("%d/%m/%Y"),
+        l_plan = if thai { "แผน" } else { "Plan" },
+        l_act = if thai { "ความคืบหน้าจริง" } else { "Actual" },
+        actual_pct = actual_pct,
+        plan_pct = plan_pct,
+        var = variance,
+        l_perf = if thai { "ดัชนีความเร็วงาน" } else { "Schedule Perf." },
+        spi = spi,
+        spi_col = if spi >= 0.98 { "#1E5F30" } else if spi >= 0.85 { "#D99B1E" } else { "#C62828" },
+        days_txt = if days_left >= 0 {
+            if thai { format!("เหลือเวลาอีก {days_left} วัน") } else { format!("{days_left} days remaining") }
+        } else if thai {
+            format!("เลยกำหนด {} วัน", -days_left)
+        } else {
+            format!("Overdue by {} days", -days_left)
+        },
+        l_contract = if thai { "มูลค่าสัญญา" } else { "Contract Value" },
+        contract_str = format_short_money(contract, sym),
+        l_finish = if thai { "กำหนดแล้วเสร็จ" } else { "Finish" },
+        fin_d = doc.finish_date().format("%d/%m/%Y"),
+        l_pay = if thai { "เบิกจ่ายแล้ว" } else { "Paid Progress" },
+        paid_pct = paid_pct.clamp(0.0, 100.0),
+        paid_cnt = paid_cnt,
+        total_pay = total_pay,
+        l_inst = if thai { "งวด" } else { "installments" },
+        l_pay_bar = if thai { "ความคืบหน้าการเบิกงวดงาน" } else { "Payment Progress" },
+        l_contractor = if thai { "ผู้รับเหมา" } else { "Contractor" },
+        contractor = html_esc(if doc.contractor.trim().is_empty() { "-" } else { doc.contractor.trim() }),
+        l_loc = if thai { "สถานที่" } else { "Location" },
+        location = html_esc(if doc.location.trim().is_empty() { "-" } else { doc.location.trim() }),
+        l_upcoming = if thai { "งานสำคัญที่กำลังทำ / แผน 3 สัปดาห์ข้างหน้า" } else { "Active & Upcoming 3-Week Tasks" },
+        task_cards = task_cards,
+        l_cons = if thai { "อุปสรรคหน้างานที่ต้องเร่งติดตาม (Constraints)" } else { "Open Site Constraints" },
+        cons_html = cons_html,
+    )
 }
