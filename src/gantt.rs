@@ -755,7 +755,7 @@ pub fn gantt(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         if nonwork.draw == 2 || ppd < 5.0 {
             return;
         }
-        let col = theme::rgb(nonwork.color);
+        let col = if theme::is_dark() { theme::weekend_bg() } else { theme::rgb(nonwork.color) };
         let mut d = s.date_at(body.left());
         let end = s.date_at(body.right());
         while d <= end {

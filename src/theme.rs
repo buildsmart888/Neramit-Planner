@@ -670,7 +670,10 @@ pub fn install_fonts(ctx: &egui::Context) {
         s.visuals.window_fill = Color32::WHITE;
         s.visuals.extreme_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
         s.visuals.faint_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
-        s.visuals.override_text_color = Some(TEXT);
+        s.visuals.widgets.noninteractive.fg_stroke.color = TEXT;
+        s.visuals.widgets.inactive.fg_stroke.color = TEXT;
+        s.visuals.widgets.hovered.fg_stroke.color = TEXT;
+        s.visuals.widgets.active.fg_stroke.color = TEXT;
         s.visuals.widgets.inactive.bg_fill = Color32::WHITE;
         s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xF8, 0xFA, 0xFC);
         s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xE2, 0xE8, 0xF0));
@@ -703,6 +706,12 @@ pub fn bg() -> Color32 {
 pub fn surface() -> Color32 {
     if is_dark() { Color32::from_rgb(0x0B, 0x0F, 0x19) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
 }
+pub fn ribbon_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x13, 0x1C, 0x2E) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) }
+}
+pub fn ribbon_group_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1A, 0x25, 0x3A) } else { Color32::WHITE }
+}
 pub fn card_bg() -> Color32 {
     if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::WHITE }
 }
@@ -710,7 +719,16 @@ pub fn tab_row_bg() -> Color32 {
     if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::WHITE }
 }
 pub fn header_bg() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x0F, 0x17, 0x2A) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
+    if is_dark() { Color32::from_rgb(0x16, 0x20, 0x33) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
+}
+pub fn header_sel_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xE2, 0xE8, 0xF0) }
+}
+pub fn row_sel_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) }
+}
+pub fn weekend_bg() -> Color32 {
+    if is_dark() { Color32::from_rgb(0x15, 0x1F, 0x32) } else { Color32::from_rgb(0xF8, 0xFA, 0xFC) }
 }
 pub fn text_color() -> Color32 {
     if is_dark() { Color32::from_rgb(0xF8, 0xFA, 0xFC) } else { Color32::from_rgb(0x0F, 0x17, 0x2A) }
@@ -719,10 +737,10 @@ pub fn text_dim() -> Color32 {
     if is_dark() { Color32::from_rgb(0x94, 0xA3, 0xB8) } else { Color32::from_rgb(0x64, 0x74, 0x8B) }
 }
 pub fn border() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xE2, 0xE8, 0xF0) }
+    if is_dark() { Color32::from_rgb(0x24, 0x32, 0x47) } else { Color32::from_rgb(0xE2, 0xE8, 0xF0) }
 }
 pub fn border_strong() -> Color32 {
-    if is_dark() { Color32::from_rgb(0x33, 0x41, 0x55) } else { Color32::from_rgb(0xCB, 0xD5, 0xE1) }
+    if is_dark() { Color32::from_rgb(0x3B, 0x4B, 0x63) } else { Color32::from_rgb(0xCB, 0xD5, 0xE1) }
 }
 pub fn hover_bg() -> Color32 {
     if is_dark() { Color32::from_rgb(0x1E, 0x29, 0x3B) } else { Color32::from_rgb(0xF1, 0xF5, 0xF9) }
@@ -773,7 +791,11 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
             s.visuals.window_fill = Color32::from_rgb(0x0F, 0x17, 0x2A);
             s.visuals.extreme_bg_color = Color32::from_rgb(0x0B, 0x0F, 0x19);
             s.visuals.faint_bg_color = Color32::from_rgb(0x1E, 0x29, 0x3B);
-            s.visuals.override_text_color = Some(Color32::from_rgb(0xF8, 0xFA, 0xFC));
+            let fg = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+            s.visuals.widgets.noninteractive.fg_stroke.color = fg;
+            s.visuals.widgets.inactive.fg_stroke.color = fg;
+            s.visuals.widgets.hovered.fg_stroke.color = fg;
+            s.visuals.widgets.active.fg_stroke.color = fg;
             s.visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x1E, 0x29, 0x3B);
             s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x1E, 0x29, 0x3B);
             s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x33, 0x41, 0x55));
@@ -789,7 +811,11 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
             s.visuals.window_fill = Color32::WHITE;
             s.visuals.extreme_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
             s.visuals.faint_bg_color = Color32::from_rgb(0xF8, 0xFA, 0xFC);
-            s.visuals.override_text_color = Some(Color32::from_rgb(0x0F, 0x17, 0x2A));
+            let fg = Color32::from_rgb(0x0F, 0x17, 0x2A);
+            s.visuals.widgets.noninteractive.fg_stroke.color = fg;
+            s.visuals.widgets.inactive.fg_stroke.color = fg;
+            s.visuals.widgets.hovered.fg_stroke.color = fg;
+            s.visuals.widgets.active.fg_stroke.color = fg;
             s.visuals.widgets.inactive.bg_fill = Color32::WHITE;
             s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xF8, 0xFA, 0xFC);
             s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0xE2, 0xE8, 0xF0));

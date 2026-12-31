@@ -233,28 +233,25 @@ fn galley(ui: &Ui, text: &str, st: &TextStyle, color: Color32, wrap: Option<f32>
 }
 
 fn header_cell(app: &App, ui: &Ui, p: &egui::Painter, r: Rect, title: &str, selected: bool, align: u8) {
-    p.rect_filled(r, 0.0, if selected { theme::SHEET_HEAD_SEL } else { theme::SHEET_HEAD_BG });
-    // MPP: a grey bottom line (the separators are drawn on the column lines)
-    p.line_segment([Pos2::new(r.left(), r.bottom() - 0.5), Pos2::new(r.right(), r.bottom() - 0.5)], Stroke::new(1.0_f32, theme::SHEET_HEAD_BOTTOM));
+    let dark = theme::is_dark();
+    p.rect_filled(r, 0.0, if selected { theme::header_sel_bg() } else { theme::header_bg() });
+    p.line_segment([Pos2::new(r.left(), r.bottom() - 0.5), Pos2::new(r.right(), r.bottom() - 0.5)], Stroke::new(1.0_f32, theme::border()));
     if selected && !title.is_empty() {
-        // MPP marks the selected column with a green rule under its title
-        p.rect_filled(Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 2.0), Pos2::new(r.right(), r.bottom())), 0.0, theme::ROW_SEL_LINE);
+        p.rect_filled(Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 2.0), Pos2::new(r.right(), r.bottom())), 0.0, theme::obsidian());
     }
     if title.is_empty() {
         return;
     }
-    // MPP headers: title (wrapped to two lines when the column is narrow) plus a filter arrow
     let arrow = r.width() > 40.0;
     let text_r = if arrow { Rect::from_min_max(r.min + Vec2::new(4.0, 0.0), egui::pos2(r.right() - 14.0, r.bottom())) } else { r.shrink2(Vec2::new(3.0, 0.0)) };
     let st = app.doc.formatting.text_style(TextItem::RowColumnTitles);
     let mut job = LayoutJob::default();
     let hfont = theme::chrome_font(&st);
-    // column titles wrap only between words ("Task / Mode"); a single word that does not fit is clipped
-    // like in MPP instead of being split ("Pre / s")
-    let measure = |s: &str| ui.painter().layout_no_wrap(s.to_string(), hfont.clone(), theme::TEXT).size().x;
+    let head_ink = if dark { theme::text_color() } else { st.color.map(theme::rgb).unwrap_or(theme::SHEET_HEAD_TEXT) };
+    let measure = |s: &str| ui.painter().layout_no_wrap(s.to_string(), hfont.clone(), head_ink).size().x;
     let shaped_title = crate::thai::shape(title);
     let wrapped = if shaped_title.contains(' ') { crate::thai::wrap_words(&shaped_title, text_r.width().max(10.0), measure) } else { shaped_title.to_string() };
-    job.append(&wrapped, 0.0, TextFormat { font_id: hfont.clone(), color: st.color.map(theme::rgb).unwrap_or(theme::SHEET_HEAD_TEXT), ..Default::default() });
+    job.append(&wrapped, 0.0, TextFormat { font_id: hfont.clone(), color: head_ink, ..Default::default() });
     job.wrap.max_rows = 2;
     let g = ui.painter().layout_job(job);
     let x = match align {
@@ -263,10 +260,10 @@ fn header_cell(app: &App, ui: &Ui, p: &egui::Painter, r: Rect, title: &str, sele
         _ => text_r.left(),
     };
     let clip = p.with_clip_rect(text_r);
-    clip.galley(Pos2::new(x.max(text_r.left()), r.center().y - g.size().y / 2.0 + 1.0), g, theme::TEXT);
+    clip.galley(Pos2::new(x.max(text_r.left()), r.center().y - g.size().y / 2.0 + 1.0), g, head_ink);
     if arrow {
         let c = egui::pos2(r.right() - 8.0, r.center().y + 1.0);
-        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.5, -2.0), c + Vec2::new(3.5, -2.0), c + Vec2::new(0.0, 2.5)], theme::TEXT, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.5, -2.0), c + Vec2::new(3.5, -2.0), c + Vec2::new(0.0, 2.5)], theme::text_dim(), Stroke::NONE));
     }
 }
 
@@ -631,15 +628,15 @@ pub fn task_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         }
         // ID cell
         let idr = Rect::from_min_size(rr.min, Vec2::new(id_w - id_overlap, rh));
-        bp.rect_filled(idr, 0.0, if selected { if single_sel { theme::SHEET_ID_SEL } else { theme::ROW_SEL_ID } } else { theme::HEADER_BG });
-        // MPP draws the row lines across the ID column too (the next row's fill covers ours)
+        let dark = theme::is_dark();
+        bp.rect_filled(idr, 0.0, if selected { theme::header_sel_bg() } else { theme::header_bg() });
         if y > body.top() + 0.5 && g_rows.normal != LineType::None {
-            bp.line_segment([Pos2::new(idr.left(), y + 0.5), Pos2::new(idr.right() - 1.0, y + 0.5)], Stroke::new(1.0_f32, theme::rgb(g_rows.normal_color)));
+            let line_col = if dark { theme::border() } else { theme::rgb(g_rows.normal_color) };
+            bp.line_segment([Pos2::new(idr.left(), y + 0.5), Pos2::new(idr.right() - 1.0, y + 0.5)], Stroke::new(1.0_f32, line_col));
         }
         if selected {
-            // MPP: the selected cells are grey, the active cell stays white with its border
             let (ca, cb) = app.sel_cols();
-            let shade = theme::ROW_SEL_CLASSIC;
+            let shade = theme::row_sel_bg();
             let (x0, x1) = (xs[ca], xs[(cb + 1).min(xs.len() - 1)]);
             if row == app.sel_row && app.sel_col >= ca && app.sel_col <= cb {
                 let (a0, a1) = (xs[app.sel_col], xs[(app.sel_col + 1).min(xs.len() - 1)]);
@@ -654,9 +651,8 @@ pub fn task_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
             let t = app.doc.tasks[i].clone();
             let item_style = app.doc.formatting.text_style(text_item_of(&app.doc, i));
             {
-                // MPP draws the row numbers in the Row & Column Titles style, like the headers
                 let st = app.doc.formatting.text_style(TextItem::RowColumnTitles);
-                let color = st.color.map(theme::rgb).unwrap_or(theme::SHEET_HEAD_TEXT);
+                let color = if dark { theme::text_dim() } else { st.color.map(theme::rgb).unwrap_or(theme::SHEET_HEAD_TEXT) };
                 bp.text(Pos2::new(idr.center().x, y + ROW_H / 2.0), Align2::CENTER_CENTER, (i + 1).to_string(), theme::chrome_font(&st), color);
             }
             for (c, (col, w)) in app.task_cols.iter().enumerate() {
@@ -664,10 +660,17 @@ pub fn task_grid(app: &mut App, ui: &mut Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
                 let cp = bp.with_clip_rect(cr.intersect(body));
                 let st = item_style.merged(&t.cell_format(col.title()));
                 if let Some(bg) = st.background {
-                    cp.rect_filled(cr, 0.0, theme::rgb(bg));
+                    if !dark {
+                        cp.rect_filled(cr, 0.0, theme::rgb(bg));
+                    }
                 }
-                // (an inactive task and a task of another project are grey, as in MPP)
-                let mut text_color = st.color.map(theme::rgb).unwrap_or(if !t.active || t.external.is_some() { theme::DISABLED } else { theme::TEXT });
+                let mut text_color = if !t.active || t.external.is_some() {
+                    theme::DISABLED
+                } else if dark {
+                    theme::text_color()
+                } else {
+                    st.color.map(theme::rgb).unwrap_or(theme::TEXT)
+                };
                 if st.color.is_none() && t.active {
                     match col {
                         TCol::ScheduleStatus => {
@@ -1013,9 +1016,9 @@ fn draw_editor(app: &mut App, ui: &mut Ui, body: Rect, col_x: impl Fn(usize) -> 
     };
     if let Some(ch) = choices {
         let p = ui.painter();
-        p.rect_filled(cell, 0.0, Color32::WHITE);
-        p.rect_stroke(cell, 0.0, Stroke::new(1.5_f32, theme::CELL_SEL_BORDER), egui::StrokeKind::Inside);
-        p.text(cell.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, &ed.text, FontId::proportional(theme::UI_SIZE), theme::TEXT);
+        p.rect_filled(cell, 0.0, theme::bg());
+        p.rect_stroke(cell, 0.0, Stroke::new(1.5_f32, theme::obsidian()), egui::StrokeKind::Inside);
+        p.text(cell.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, &ed.text, FontId::proportional(theme::UI_SIZE), theme::text_color());
         let mut chosen = None;
         let area = egui::Area::new(egui::Id::unique("choice_popup")).order(egui::Order::Foreground).fixed_pos(cell.left_bottom()).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {

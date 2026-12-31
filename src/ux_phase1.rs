@@ -1051,11 +1051,11 @@ pub fn floating_cad_toolbar(app: &mut App, ctx: &egui::Context, vp_rect: egui::R
     }
     let thai = is_thai();
     let dark = theme::is_dark();
-    let pos = egui::pos2(vp_rect.center().x, vp_rect.bottom() - 46.0);
+    let pos = egui::pos2(vp_rect.right() - 18.0, vp_rect.bottom() - 22.0);
 
     egui::Area::new(egui::Id::unique("floating_cad_toolbar"))
         .order(egui::Order::Foreground)
-        .pivot(egui::Align2::CENTER_CENTER)
+        .pivot(egui::Align2::RIGHT_BOTTOM)
         .fixed_pos(pos)
         .show(ctx, |ui| {
             egui::Frame::NONE

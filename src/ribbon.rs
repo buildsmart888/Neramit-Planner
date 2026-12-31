@@ -1585,11 +1585,13 @@ fn item(ui: &mut Ui, it: &It, cmds: &mut Vec<Cmd>, app: &mut App) {
             let (r, resp) = ui.allocate_exact_size(Vec2::new(w, BODY_H), if *enabled { Sense::click() } else { Sense::hover() });
             let resp = resp.on_hover_text(tr(label).replace('\n', " "));
             let p = ui.painter();
+            let ink = theme::text_color();
             if *on {
-                p.rect_filled(r.shrink(1.0), 5.0, theme::RIBBON_CHECKED);
-                p.rect_stroke(r.shrink(1.0), 5.0, Stroke::new(1.0_f32, theme::RIBBON_CHECKED_EDGE), egui::StrokeKind::Inside);
+                p.rect_filled(r.shrink(1.0), 5.0, theme::header_sel_bg());
+                p.rect_stroke(r.shrink(1.0), 5.0, Stroke::new(1.0_f32, theme::obsidian()), egui::StrokeKind::Inside);
             } else if resp.hovered() && *enabled {
-                p.rect_filled(r.shrink(1.0), 5.0, if resp.is_pointer_button_down_on() { theme::RIBBON_CHECKED } else { theme::RIBBON_HOVER });
+                p.rect_filled(r.shrink(1.0), 5.0, if resp.is_pointer_button_down_on() { theme::header_sel_bg() } else { theme::hover_bg() });
+                p.rect_stroke(r.shrink(1.0), 5.0, Stroke::new(1.0_f32, theme::border()), egui::StrokeKind::Inside);
             }
             draw_icon(p, Rect::from_center_size(egui::pos2(r.center().x, r.top() + 19.0), Vec2::splat(28.0)), label, *enabled);
             for (k, line) in shown.iter().enumerate() {
@@ -1599,49 +1601,51 @@ fn item(ui: &mut Ui, it: &It, cmds: &mut Vec<Cmd>, app: &mut App) {
                     Align2::CENTER_CENTER,
                     line,
                     font.clone(),
-                    if *enabled { theme::TEXT } else { theme::DISABLED },
+                    if *enabled { ink } else { theme::DISABLED },
                 );
             }
             handle(ui, &resp, cmd, menu, cmds, app);
         }
         It::S { label, cmd, menu, on, enabled } | It::I { label, cmd, menu, on, enabled } => {
             let icon_only = matches!(it, It::I { .. });
-            let font = FontId::proportional(12.0);
+            let font = FontId::proportional(11.5);
+            let ink = theme::text_color();
             let text = if menu.is_some() { format!("{} ▾", tr(label)) } else { tr(label).to_string() };
-            let tw = if icon_only { 0.0 } else { ui.painter().layout_no_wrap(text.clone(), font.clone(), theme::TEXT).size().x + 12.0 };
+            let tw = if icon_only { 0.0 } else { ui.painter().layout_no_wrap(text.clone(), font.clone(), ink).size().x + 12.0 };
             let (r, resp) = ui.allocate_exact_size(Vec2::new(24.0 + tw, 22.0), if *enabled { Sense::click() } else { Sense::hover() });
             let resp = resp.on_hover_text(tr(label));
             let p = ui.painter();
             if *on {
-                p.rect_filled(r, 4.0, theme::RIBBON_CHECKED);
-                p.rect_stroke(r, 4.0, Stroke::new(1.0_f32, theme::RIBBON_CHECKED_EDGE), egui::StrokeKind::Inside);
+                p.rect_filled(r, 4.0, theme::header_sel_bg());
+                p.rect_stroke(r, 4.0, Stroke::new(1.0_f32, theme::obsidian()), egui::StrokeKind::Inside);
             } else if resp.hovered() && *enabled {
-                p.rect_filled(r, 4.0, if resp.is_pointer_button_down_on() { theme::RIBBON_CHECKED } else { theme::RIBBON_HOVER });
+                p.rect_filled(r, 4.0, if resp.is_pointer_button_down_on() { theme::header_sel_bg() } else { theme::hover_bg() });
             }
             let ir = Rect::from_center_size(egui::pos2(r.left() + 12.0, r.center().y), Vec2::splat(16.0));
             match *label {
                 "Bold" | "Italic" | "Underline" => {
                     let f = if *label == "Bold" { theme::bold(13.0) } else { FontId::proportional(13.0) };
                     let g = &label[..1];
-                    p.text(ir.center(), Align2::CENTER_CENTER, g, f, if *enabled { theme::TEXT } else { theme::DISABLED });
+                    p.text(ir.center(), Align2::CENTER_CENTER, g, f, if *enabled { ink } else { theme::DISABLED });
                     if *label == "Underline" {
-                        p.line_segment([ir.center() + Vec2::new(-4.0, 7.0), ir.center() + Vec2::new(4.0, 7.0)], Stroke::new(1.0_f32, theme::TEXT));
+                        p.line_segment([ir.center() + Vec2::new(-4.0, 7.0), ir.center() + Vec2::new(4.0, 7.0)], Stroke::new(1.0_f32, ink));
                     }
                 }
                 _ => draw_icon(p, ir, label, *enabled),
             }
             if !icon_only {
-                theme::text(p, egui::pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, &text, font, if *enabled { theme::TEXT } else { theme::DISABLED });
+                theme::text(p, egui::pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, &text, font, if *enabled { ink } else { theme::DISABLED });
             }
             handle(ui, &resp, cmd, menu, cmds, app);
         }
         It::C { label, cmd, on, enabled } => {
-            let font = FontId::proportional(12.0);
-            let tw = ui.painter().layout_no_wrap(tr(label).to_string(), font.clone(), theme::TEXT).size().x;
+            let font = FontId::proportional(11.5);
+            let ink = theme::text_color();
+            let tw = ui.painter().layout_no_wrap(tr(label).to_string(), font.clone(), ink).size().x;
             let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 26.0, 22.0), if *enabled { Sense::click() } else { Sense::hover() });
             let p = ui.painter();
             if resp.hovered() && *enabled {
-                p.rect_filled(r, 4.0, theme::RIBBON_HOVER);
+                p.rect_filled(r, 4.0, theme::hover_bg());
             }
             let b = Rect::from_center_size(egui::pos2(r.left() + 10.0, r.center().y), Vec2::splat(13.0));
             if *on {
@@ -2275,23 +2279,12 @@ fn icon_only(items: Vec<It>) -> Vec<It> {
 
 pub fn ribbon_body(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
     let rect = ui.max_rect();
-    let classic = app.settings.classic_ui;
-    let panel;
-    if theme::is_dark() {
-        ui.painter().rect_filled(rect, 0.0, theme::surface());
-        ui.painter().line_segment([rect.left_bottom() - Vec2::new(0.0, 1.0), rect.right_bottom() - Vec2::new(0.0, 1.0)], Stroke::new(1.0_f32, Color32::from_rgb(0x38, 0x40, 0x4A)));
-        panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0));
-    } else if classic {
-        theme::vgradient(ui.painter(), rect, theme::CLASSIC_RIBBON_BG, theme::CLASSIC_RIBBON_BOTTOM);
-        ui.painter().line_segment([rect.left_bottom() - Vec2::new(0.0, 1.0), rect.right_bottom() - Vec2::new(0.0, 1.0)], Stroke::new(1.0_f32, theme::CLASSIC_RIBBON_EDGE));
-        panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0));
-    } else {
-        ui.painter().rect_filled(rect, 0.0, theme::TAB_ROW);
-        let pn = rect.shrink2(Vec2::new(4.0, 0.0));
-        panel = Rect::from_min_max(pn.min, egui::pos2(pn.right(), pn.bottom() - 3.0));
-        ui.painter().rect_filled(panel, 6.0, theme::RIBBON_BG);
-        ui.painter().rect_stroke(panel, 6.0, Stroke::new(1.0_f32, theme::RIBBON_BORDER), egui::StrokeKind::Inside);
-    }
+    ui.painter().rect_filled(rect, 0.0, theme::ribbon_bg());
+    ui.painter().line_segment(
+        [rect.left_bottom() - Vec2::new(0.0, 0.5), rect.right_bottom() - Vec2::new(0.0, 0.5)],
+        Stroke::new(1.0_f32, theme::border_strong()),
+    );
+    let panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 1.0));
     let mut spec = tab_spec(app);
     // Office-style adaptive ribbon: when the window is too narrow, first drop the labels of small
     // buttons (the standard order for the Task tab: Editing, Properties, Clipboard, ...), then turn
@@ -2342,12 +2335,12 @@ pub fn ribbon_body(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         let end_x = ui2.min_rect().right().max(start_x + 30.0);
         let p = ui2.painter().clone();
         let lr = Rect::from_min_max(egui::pos2(start_x, top + BODY_H + 2.0), egui::pos2(end_x, top + BODY_H + 18.0));
-        p.text(lr.center(), Align2::CENTER_CENTER, tr(title), FontId::proportional(11.0), Color32::from_rgb(0x6A, 0x70, 0x6B));
+        p.text(lr.center(), Align2::CENTER_CENTER, tr(title), FontId::proportional(10.5), theme::text_dim());
         // dialog launcher (Font group opens the Font dialog, like MPP)
         if *title == "Font" {
             let lb = Rect::from_min_size(egui::pos2(end_x + 2.0, lr.top() + 2.0), Vec2::splat(12.0));
             let lresp = ui2.interact(lb, ui2.scope_id().with("font_launcher"), Sense::click()).on_hover_text(tr("Font"));
-            let c = if lresp.hovered() { theme::TEXT } else { Color32::from_rgb(0x61, 0x61, 0x61) };
+            let c = if lresp.hovered() { theme::text_color() } else { theme::text_dim() };
             p.line_segment([lb.left_top() + Vec2::new(2.0, 2.0), lb.right_bottom() - Vec2::new(3.0, 3.0)], Stroke::new(1.0_f32, c));
             p.line_segment([lb.right_bottom() - Vec2::new(3.0, 3.0), lb.right_bottom() - Vec2::new(3.0, 7.0)], Stroke::new(1.0_f32, c));
             p.line_segment([lb.right_bottom() - Vec2::new(3.0, 3.0), lb.right_bottom() - Vec2::new(7.0, 3.0)], Stroke::new(1.0_f32, c));

@@ -268,261 +268,329 @@ fn get_manual_texture(ctx: &egui::Context, key: &'static str, jpeg_bytes: &'stat
 }
 
 /// Render the Interactive In-App Step-by-Step User Manual modal.
+/// Uses a strictly bounded fixed-size centered window so it NEVER overflows horizontally
+/// and always displays the 2-pane TOC + illustrated reading pane cleanly.
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.show_manual {
         return;
     }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.show_manual = false;
+        return;
+    }
+
     let thai = is_thai();
-    let vw = ctx.content_rect().width();
-    let vh = ctx.content_rect().height();
-    let dlg_w = (vw - 32.0).clamp(320.0, 1060.0);
-    let dlg_h = (vh - 40.0).clamp(360.0, 740.0);
+    let dark = theme::is_dark();
+    let screen = ctx.content_rect();
+    let dlg_w = (screen.width() - 36.0).clamp(320.0, 1060.0);
+    let dlg_h = (screen.height() - 44.0).clamp(380.0, 740.0);
     let compact = dlg_w < 720.0;
 
+    // Subtle dimmed backdrop (click outside to close)
     let mut close = false;
-    let resp = theme::modal(egui::Id::unique("neramit_user_manual_modal")).show(ctx, |ui| {
-        ui.set_width(dlg_w);
-        ui.set_max_height(dlg_h);
-
-        // Top Header Bar
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if thai {
-                    "คู่มือการใช้งาน Neramit Planner (Step-by-Step)"
-                } else {
-                    "Neramit Planner — Interactive User Manual"
-                })
-                .font(theme::bold(15.5))
-                .color(theme::text_color()),
+    egui::Area::new(egui::Id::unique("manual_backdrop"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_response(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                Color32::from_black_alpha(if dark { 150 } else { 90 }),
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(if thai { "ปิด (Esc)" } else { "Close (Esc)" }).size(11.5).color(theme::text_color()))
-                            .fill(theme::surface())
-                            .stroke(Stroke::new(1.0, theme::border()))
-                            .corner_radius(5.0),
-                    )
-                    .clicked()
-                {
-                    close = true;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(if thai { "ส่งออกคู่มือฉบับเต็ม (.html)" } else { "Export Full Manual (.html)" })
-                                .size(11.5)
-                                .strong()
-                                .color(theme::obsidian_ink()),
-                        )
-                        .fill(theme::obsidian())
-                        .stroke(Stroke::new(1.0, theme::obsidian()))
-                        .corner_radius(5.0),
-                    )
-                    .clicked()
-                {
-                    export_manual_html(app);
-                }
-            });
+            if resp.clicked() {
+                close = true;
+            }
         });
 
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(6.0);
+    let frame = egui::Frame::NONE
+        .fill(theme::bg())
+        .stroke(Stroke::new(1.0, theme::border_strong()))
+        .corner_radius(10.0)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 12],
+            blur: 36,
+            spread: 0,
+            color: Color32::from_black_alpha(if dark { 160 } else { 55 }),
+        });
 
-        // Filter chapters by search query
-        let q = app.manual_search.trim().to_lowercase();
-        let filtered: Vec<usize> = CHAPTERS
-            .iter()
-            .enumerate()
-            .filter(|(_, ch)| {
-                if q.is_empty() {
-                    return true;
-                }
-                ch.title_th.to_lowercase().contains(&q)
-                    || ch.title_en.to_lowercase().contains(&q)
-                    || ch.summary_th.to_lowercase().contains(&q)
-                    || ch.summary_en.to_lowercase().contains(&q)
-                    || ch.steps_th.iter().any(|s| s.to_lowercase().contains(&q))
-                    || ch.steps_en.iter().any(|s| s.to_lowercase().contains(&q))
-            })
-            .map(|(i, _)| i)
-            .collect();
+    egui::Window::new("neramit_user_manual_win")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(screen.center())
+        .fixed_size(Vec2::new(dlg_w, dlg_h))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_min_size(Vec2::new(dlg_w, dlg_h));
+            ui.set_max_size(Vec2::new(dlg_w, dlg_h));
 
-        if app.manual_chapter >= CHAPTERS.len() {
-            app.manual_chapter = 0;
-        }
-        if !filtered.is_empty() && !filtered.contains(&app.manual_chapter) {
-            app.manual_chapter = filtered[0];
-        }
-
-        let body_h = (dlg_h - 104.0).max(220.0);
-
-        if compact {
-            // Mobile / Narrow layout: Search + horizontal chapter pills + scrollable content
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.manual_search)
-                        .hint_text(if thai { "ค้นหาหัวข้อในคู่มือ..." } else { "Search manual..." })
-                        .desired_width((dlg_w - 20.0).max(160.0)),
-                );
-            });
-            ui.add_space(4.0);
-            egui::ScrollArea::horizontal().id_salt("manual_toc_h").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for &idx in &filtered {
-                        let ch = &CHAPTERS[idx];
-                        let active = app.manual_chapter == idx;
-                        let lbl = format!("{} {}", ch.num, if thai { ch.title_th } else { ch.title_en });
+            // 1. TOP HEADER BAR (48px)
+            let hdr_h = 48.0;
+            let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(dlg_w, hdr_h), egui::Sense::hover());
+            ui.painter().rect_filled(hdr_rect, egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, theme::surface());
+            ui.painter().line_segment(
+                [egui::pos2(hdr_rect.left(), hdr_rect.bottom() - 0.5), egui::pos2(hdr_rect.right(), hdr_rect.bottom() - 0.5)],
+                Stroke::new(1.0, theme::border()),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(hdr_rect.shrink2(Vec2::new(16.0, 8.0)))
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(theme::obsidian())
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(7, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("MANUAL").font(theme::mono(10.0)).strong().color(theme::obsidian_ink()));
+                        });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(if thai {
+                            "คู่มือการใช้งาน Neramit Planner (Step-by-Step)"
+                        } else {
+                            "Neramit Planner — Step-by-Step User Manual"
+                        })
+                        .font(theme::bold(14.5))
+                        .color(theme::text_color()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(
-                                egui::Button::new(
-                                    RichText::new(lbl)
-                                        .size(11.0)
-                                        .strong()
-                                        .color(if active { theme::obsidian_ink() } else { theme::text_color() }),
-                                )
-                                .fill(if active { theme::obsidian() } else { theme::surface() })
-                                .stroke(Stroke::new(1.0, if active { theme::obsidian() } else { theme::border() }))
-                                .corner_radius(5.0),
+                                egui::Button::new(RichText::new(if thai { "✕ ปิด" } else { "✕ Close" }).size(11.5).color(theme::text_color()))
+                                    .fill(theme::card_bg())
+                                    .stroke(Stroke::new(1.0, theme::border()))
+                                    .corner_radius(5.0),
                             )
                             .clicked()
                         {
-                            app.manual_chapter = idx;
+                            close = true;
                         }
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("manual_content_scroll")
-                .max_height((body_h - 64.0).max(180.0))
-                .show(ui, |ui| {
-                    render_chapter(ui, ctx, &CHAPTERS[app.manual_chapter], dlg_w - 16.0, thai);
-                });
-        } else {
-            // Desktop / Tablet Landscape 2-Pane Minimal CAD Layout
-            ui.horizontal_top(|ui| {
-                let toc_w = 265.0;
-                let content_w = (dlg_w - toc_w - 22.0).max(320.0);
-
-                // Left TOC Sidebar
-                egui::Frame::NONE
-                    .fill(theme::surface())
-                    .stroke(Stroke::new(1.0, theme::border()))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_width(toc_w - 20.0);
-                        ui.set_min_height(body_h);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut app.manual_search)
-                                .hint_text(if thai { "ค้นหาหัวข้อ (เช่น IPC, S-Curve)..." } else { "Search (IPC, S-Curve)..." })
-                                .desired_width(toc_w - 26.0),
-                        );
-                        ui.add_space(8.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("manual_toc_v")
-                            .max_height((body_h - 42.0).max(160.0))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                for &idx in &filtered {
-                                    let ch = &CHAPTERS[idx];
-                                    let active = app.manual_chapter == idx;
-                                    let title = if thai { ch.title_th } else { ch.title_en };
-                                    let btn = egui::Button::new(
-                                        RichText::new(format!("{}  {}", ch.num, title))
+                        if !compact {
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(if thai { "ส่งออกคู่มือฉบับเต็ม (.html)" } else { "Export Full Manual (.html)" })
                                             .size(11.5)
+                                            .strong()
+                                            .color(theme::obsidian_ink()),
+                                    )
+                                    .fill(theme::obsidian())
+                                    .stroke(Stroke::new(1.0, theme::obsidian()))
+                                    .corner_radius(5.0),
+                                )
+                                .clicked()
+                            {
+                                export_manual_html(app);
+                            }
+                        }
+                    });
+                },
+            );
+
+            // Filter chapters by search query
+            let q = app.manual_search.trim().to_lowercase();
+            let filtered: Vec<usize> = CHAPTERS
+                .iter()
+                .enumerate()
+                .filter(|(_, ch)| {
+                    if q.is_empty() {
+                        return true;
+                    }
+                    ch.title_th.to_lowercase().contains(&q)
+                        || ch.title_en.to_lowercase().contains(&q)
+                        || ch.summary_th.to_lowercase().contains(&q)
+                        || ch.summary_en.to_lowercase().contains(&q)
+                        || ch.steps_th.iter().any(|s| s.to_lowercase().contains(&q))
+                        || ch.steps_en.iter().any(|s| s.to_lowercase().contains(&q))
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            if app.manual_chapter >= CHAPTERS.len() {
+                app.manual_chapter = 0;
+            }
+            if !filtered.is_empty() && !filtered.contains(&app.manual_chapter) {
+                app.manual_chapter = filtered[0];
+            }
+
+            // 2. MIDDLE BODY (Fixed height: dlg_h - hdr_h - footer_h)
+            let footer_h = 46.0;
+            let body_h = (dlg_h - hdr_h - footer_h).max(200.0);
+            let (body_rect, _) = ui.allocate_exact_size(Vec2::new(dlg_w, body_h), egui::Sense::hover());
+
+            if compact {
+                // Mobile / Narrow layout: Search + ComboBox chapter picker + Vertical Reading Pane
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body_rect.shrink2(Vec2::new(12.0, 10.0))), |ui| {
+                    let cur = &CHAPTERS[app.manual_chapter];
+                    let sel_txt = format!("{} — {}", cur.num, if thai { cur.title_th } else { cur.title_en });
+                    egui::ComboBox::from_id_salt("manual_chapter_combo")
+                        .width(dlg_w - 28.0)
+                        .selected_text(sel_txt)
+                        .show_ui(ui, |ui| {
+                            for (idx, ch) in CHAPTERS.iter().enumerate() {
+                                let lbl = format!("{} — {}", ch.num, if thai { ch.title_th } else { ch.title_en });
+                                ui.selectable_value(&mut app.manual_chapter, idx, lbl);
+                            }
+                        });
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("manual_content_scroll_m")
+                        .auto_shrink([false, false])
+                        .max_height((body_h - 54.0).max(160.0))
+                        .show(ui, |ui| {
+                            render_chapter(ui, ctx, &CHAPTERS[app.manual_chapter], dlg_w - 36.0, thai);
+                        });
+                });
+            } else {
+                // Desktop / Tablet 2-Pane Split using exact sub-rects
+                let toc_w = 264.0;
+                let left_rect = egui::Rect::from_min_size(body_rect.min, Vec2::new(toc_w, body_h));
+                let right_rect = egui::Rect::from_min_size(
+                    egui::pos2(body_rect.left() + toc_w, body_rect.top()),
+                    Vec2::new(dlg_w - toc_w, body_h),
+                );
+
+                // Left TOC Sidebar background + crisp 1px right border
+                ui.painter().rect_filled(left_rect, 0.0, theme::surface());
+                ui.painter().line_segment(
+                    [egui::pos2(left_rect.right() - 0.5, left_rect.top()), egui::pos2(left_rect.right() - 0.5, left_rect.bottom())],
+                    Stroke::new(1.0, theme::border()),
+                );
+
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect.shrink2(Vec2::new(10.0, 10.0))), |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.manual_search)
+                            .hint_text(if thai { "ค้นหา (เช่น IPC, S-Curve)..." } else { "Search (IPC, S-Curve)..." })
+                            .desired_width(toc_w - 24.0),
+                    );
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("manual_toc_v")
+                        .auto_shrink([false, false])
+                        .max_height((body_h - 54.0).max(140.0))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let btn_w = toc_w - 28.0;
+                            for &idx in &filtered {
+                                let ch = &CHAPTERS[idx];
+                                let active = app.manual_chapter == idx;
+                                let title = if thai { ch.title_th } else { ch.title_en };
+                                let short: String = if title.chars().count() > 26 {
+                                    format!("{}…", title.chars().take(25).collect::<String>())
+                                } else {
+                                    title.to_string()
+                                };
+                                let lbl = format!("{}  {}", ch.num, short);
+                                let resp = ui.add_sized(
+                                    Vec2::new(btn_w, 30.0),
+                                    egui::Button::new(
+                                        RichText::new(lbl)
+                                            .size(11.5)
+                                            .strong()
                                             .color(if active { theme::obsidian_ink() } else { theme::text_color() }),
                                     )
                                     .fill(if active { theme::obsidian() } else { Color32::TRANSPARENT })
                                     .stroke(Stroke::new(1.0, if active { theme::obsidian() } else { Color32::TRANSPARENT }))
-                                    .corner_radius(5.0);
-                                    if ui.add_sized(Vec2::new(ui.available_width(), 30.0), btn).clicked() {
-                                        app.manual_chapter = idx;
-                                    }
+                                    .corner_radius(5.0),
+                                );
+                                if resp.on_hover_text(title).clicked() {
+                                    app.manual_chapter = idx;
                                 }
-                                if filtered.is_empty() {
-                                    ui.label(RichText::new(if thai { "ไม่พบหัวข้อที่ค้นหา" } else { "No matching chapters" }).size(11.5).color(theme::text_dim()));
-                                }
-                            });
-                    });
-
-                ui.add_space(10.0);
-
-                // Right Reading Pane
-                ui.vertical(|ui| {
-                    ui.set_width(content_w);
-                    egui::ScrollArea::vertical()
-                        .id_salt("manual_content_scroll")
-                        .max_height(body_h)
-                        .show(ui, |ui| {
-                            render_chapter(ui, ctx, &CHAPTERS[app.manual_chapter], content_w - 14.0, thai);
+                            }
+                            if filtered.is_empty() {
+                                ui.label(RichText::new(if thai { "ไม่พบหัวข้อที่ค้นหา" } else { "No matching chapters" }).size(11.5).color(theme::text_dim()));
+                            }
                         });
                 });
-            });
-        }
 
-        // Bottom Prev / Next Chapter Navigation Bar
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let can_prev = app.manual_chapter > 0;
-            let can_next = app.manual_chapter + 1 < CHAPTERS.len();
-            if ui
-                .add_enabled(
-                    can_prev,
-                    egui::Button::new(RichText::new(if thai { "← บทก่อนหน้า" } else { "← Previous" }).size(11.5))
-                        .fill(theme::surface())
-                        .stroke(Stroke::new(1.0, theme::border()))
-                        .corner_radius(5.0),
-                )
-                .clicked()
-            {
-                app.manual_chapter -= 1;
+                // Right Reading Pane (pure white / dark slate surface)
+                ui.painter().rect_filled(right_rect, 0.0, theme::bg());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect.shrink2(Vec2::new(18.0, 14.0))), |ui| {
+                    let content_w = (right_rect.width() - 48.0).max(280.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("manual_content_scroll", app.manual_chapter))
+                        .auto_shrink([false, false])
+                        .max_height((body_h - 28.0).max(160.0))
+                        .show(ui, |ui| {
+                            render_chapter(ui, ctx, &CHAPTERS[app.manual_chapter], content_w, thai);
+                        });
+                });
             }
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        can_next,
-                        egui::Button::new(
-                            RichText::new(if thai { "บทถัดไป →" } else { "Next Chapter →" })
-                                .size(11.5)
-                                .strong()
-                                .color(if can_next { theme::obsidian_ink() } else { theme::DISABLED }),
+            // 3. BOTTOM FOOTER BAR (46px)
+            let (ftr_rect, _) = ui.allocate_exact_size(Vec2::new(dlg_w, footer_h), egui::Sense::hover());
+            ui.painter().rect_filled(ftr_rect, egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }, theme::surface());
+            ui.painter().line_segment(
+                [egui::pos2(ftr_rect.left(), ftr_rect.top() + 0.5), egui::pos2(ftr_rect.right(), ftr_rect.top() + 0.5)],
+                Stroke::new(1.0, theme::border()),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(ftr_rect.shrink2(Vec2::new(16.0, 8.0)))
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| {
+                    let can_prev = app.manual_chapter > 0;
+                    let can_next = app.manual_chapter + 1 < CHAPTERS.len();
+                    if ui
+                        .add_enabled(
+                            can_prev,
+                            egui::Button::new(RichText::new(if thai { "← บทก่อนหน้า" } else { "← Previous" }).size(11.5).color(if can_prev { theme::text_color() } else { theme::DISABLED }))
+                                .fill(theme::card_bg())
+                                .stroke(Stroke::new(1.0, theme::border()))
+                                .corner_radius(5.0),
                         )
-                        .fill(if can_next { theme::obsidian() } else { theme::surface() })
-                        .stroke(Stroke::new(1.0, if can_next { theme::obsidian() } else { theme::border() }))
-                        .corner_radius(5.0),
-                    )
-                    .clicked()
-                {
-                    app.manual_chapter += 1;
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{} {} / {}",
-                        if thai { "บทที่" } else { "Chapter" },
-                        app.manual_chapter + 1,
-                        CHAPTERS.len()
-                    ))
-                    .font(theme::mono(11.0))
-                    .color(theme::text_dim()),
-                );
-            });
-        });
-    });
+                        .clicked()
+                    {
+                        app.manual_chapter -= 1;
+                    }
 
-    if close || resp.should_close() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                can_next,
+                                egui::Button::new(
+                                    RichText::new(if thai { "บทถัดไป →" } else { "Next Chapter →" })
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if can_next { theme::obsidian_ink() } else { theme::DISABLED }),
+                                )
+                                .fill(if can_next { theme::obsidian() } else { theme::card_bg() })
+                                .stroke(Stroke::new(1.0, if can_next { theme::obsidian() } else { theme::border() }))
+                                .corner_radius(5.0),
+                            )
+                            .clicked()
+                        {
+                            app.manual_chapter += 1;
+                        }
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} / {}",
+                                if thai { "บทที่" } else { "Chapter" },
+                                app.manual_chapter + 1,
+                                CHAPTERS.len()
+                            ))
+                            .font(theme::mono(11.0))
+                            .color(theme::text_dim()),
+                        );
+                    });
+                },
+            );
+        });
+
+    if close {
         app.show_manual = false;
     }
 }
 
 fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f32, thai: bool) {
+    ui.set_min_width(max_w);
     ui.set_max_width(max_w);
 
     // Chapter Badge + Title
@@ -530,10 +598,11 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
         egui::Frame::NONE
             .fill(theme::obsidian())
             .corner_radius(4.0)
-            .inner_margin(egui::Margin::symmetric(7, 2))
+            .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
                 ui.label(RichText::new(format!("CH {}", ch.num)).font(theme::mono(10.5)).strong().color(theme::obsidian_ink()));
             });
+        ui.add_space(4.0);
         ui.label(
             RichText::new(if thai { ch.title_th } else { ch.title_en })
                 .font(theme::bold(16.0))
@@ -542,29 +611,29 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
     });
     ui.add_space(4.0);
     ui.label(RichText::new(if thai { ch.summary_th } else { ch.summary_en }).size(12.5).color(theme::text_dim()));
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
     // Real App Screenshots with crisp 1px CAD border frame
-    if ch.images.len() == 3 && max_w > 540.0 {
-        // 3 mobile screenshots side-by-side
-        let each_w = ((max_w - 24.0) / 3.0).clamp(130.0, 220.0);
+    if ch.images.len() == 3 && max_w > 520.0 {
+        let each_w = ((max_w - 24.0) / 3.0).clamp(140.0, 230.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for &(key, bytes, caption) in ch.images {
                 ui.vertical(|ui| {
                     ui.set_width(each_w);
-                    draw_screenshot_card(ui, ctx, key, bytes, caption, each_w - 8.0);
+                    draw_screenshot_card(ui, ctx, key, bytes, caption, each_w - 14.0);
                 });
             }
         });
     } else {
+        let img_w = (max_w - 16.0).clamp(240.0, 700.0);
         for &(key, bytes, caption) in ch.images {
-            draw_screenshot_card(ui, ctx, key, bytes, caption, (max_w - 16.0).min(680.0));
+            draw_screenshot_card(ui, ctx, key, bytes, caption, img_w);
             ui.add_space(8.0);
         }
     }
 
-    ui.add_space(10.0);
+    ui.add_space(12.0);
     ui.label(
         RichText::new(if thai { "ขั้นตอนการใช้งาน (Step-by-Step)" } else { "Step-by-Step Instructions" })
             .font(theme::bold(13.0))
@@ -578,9 +647,9 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
             .fill(theme::surface())
             .stroke(Stroke::new(1.0, theme::border()))
             .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(10, 7))
+            .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
-                ui.set_width((max_w - 20.0).max(180.0));
+                ui.set_width((max_w - 24.0).max(180.0));
                 ui.horizontal_top(|ui| {
                     egui::Frame::NONE
                         .fill(theme::obsidian())
@@ -589,7 +658,7 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
                         .show(ui, |ui| {
                             ui.label(RichText::new(format!("{}", i + 1)).font(theme::mono(10.5)).strong().color(theme::obsidian_ink()));
                         });
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     ui.label(RichText::new(*step).size(12.2).color(theme::text_color()));
                 });
             });
@@ -597,14 +666,14 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
     }
 
     // Pro Tip Callout
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     egui::Frame::NONE
-        .fill(theme::card_bg())
+        .fill(theme::surface())
         .stroke(Stroke::new(1.0, theme::border_strong()))
         .corner_radius(6.0)
         .inner_margin(egui::Margin::symmetric(12, 9))
         .show(ui, |ui| {
-            ui.set_width((max_w - 24.0).max(180.0));
+            ui.set_width((max_w - 26.0).max(180.0));
             ui.label(
                 RichText::new(if thai { "เคล็ดลับหน้างาน (Pro Tip)" } else { "Engineering Pro Tip" })
                     .font(theme::bold(11.5))
@@ -618,19 +687,21 @@ fn render_chapter(ui: &mut Ui, ctx: &egui::Context, ch: &ManualChapter, max_w: f
 
 fn draw_screenshot_card(ui: &mut Ui, ctx: &egui::Context, key: &'static str, bytes: &'static [u8], caption: &str, max_img_w: f32) {
     egui::Frame::NONE
-        .fill(theme::card_bg())
+        .fill(theme::surface())
         .stroke(Stroke::new(1.0, theme::border()))
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(6))
+        .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             if let Some(tex) = get_manual_texture(ctx, key, bytes) {
                 let sz = tex.size_vec2();
                 let scale = (max_img_w / sz.x.max(1.0)).min(1.0);
                 let disp = Vec2::new(sz.x * scale, sz.y * scale);
                 ui.add(egui::Image::new((tex.id(), disp)).corner_radius(4.0));
+            } else {
+                ui.label(RichText::new("[Screenshot unavailable]").size(11.0).color(theme::text_dim()));
             }
-            ui.add_space(4.0);
-            ui.label(RichText::new(caption).size(10.8).color(theme::text_dim()));
+            ui.add_space(5.0);
+            ui.label(RichText::new(caption).size(11.0).color(theme::text_dim()));
         });
 }
 
