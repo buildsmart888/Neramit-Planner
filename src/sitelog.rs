@@ -139,6 +139,44 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut SiteLogState) -> Opti
         }
 
         ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let thai = crate::i18n::is_thai();
+            let eot_days = (total_rain / 8.0).ceil() as i64;
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(if thai {
+                            format!("ส่งออกรายงานขอขยายเวลาฝนตก EOT ({eot_days} วัน) (.html)")
+                        } else {
+                            format!("Export Weather EOT Claim ({eot_days}d) (.html)")
+                        })
+                        .strong()
+                        .color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgb(0x1E, 0x5F, 0x30))
+                    .corner_radius(5.0),
+                )
+                .clicked()
+            {
+                let html = export_eot_claim_html(&app.doc, &st.logs, today, thai);
+                let fname = format!("EOT-Weather-Claim-{}.html", today.format("%Y%m%d"));
+                #[cfg(target_arch = "wasm32")]
+                {
+                    match crate::web_io::download_bytes(&fname, "text/html;charset=utf-8", html.as_bytes()) {
+                        Ok(()) => app.status = format!("Exported {fname}"),
+                        Err(e) => app.status = format!("Export failed: {e}"),
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(p) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(&fname).save_file() {
+                    match std::fs::write(&p, html) {
+                        Ok(()) => app.status = format!("Exported {}", p.display()),
+                        Err(e) => app.status = format!("Export failed: {e}"),
+                    }
+                }
+            }
+        });
+        ui.add_space(4.0);
         let (ok, cancel) = crate::dialogs::buttons(ui, "OK");
         if ok {
             done = Some(true);
@@ -154,6 +192,194 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut SiteLogState) -> Opti
         app.doc.site_logs = st.logs.clone();
     }
     done
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Generate a print-ready A4 Weather Delay & Extension of Time (EOT) Claim HTML report
+/// from Daily Site & Weather Logs with 3-party signature block.
+pub fn export_eot_claim_html(doc: &crate::model::Project, logs: &[SiteLogEntry], status: chrono::NaiveDate, thai: bool) -> String {
+    let title = if doc.title.trim().is_empty() {
+        if thai { "โครงการก่อสร้าง" } else { "Construction Project" }
+    } else {
+        doc.title.trim()
+    };
+    let owner = if doc.owner.trim().is_empty() { "-" } else { doc.owner.trim() };
+    let contractor = if doc.contractor.trim().is_empty() { "-" } else { doc.contractor.trim() };
+    let consultant = if doc.consultant.trim().is_empty() { "-" } else { doc.consultant.trim() };
+    let location = if doc.location.trim().is_empty() { "-" } else { doc.location.trim() };
+
+    let mut sorted = logs.to_vec();
+    sorted.sort_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
+
+    let total_rain: f64 = sorted.iter().map(|l| l.rain_delay_hours).sum();
+    let rainy_days = sorted.iter().filter(|l| l.rain_delay_hours > 0.0).count();
+    let eot_days = (total_rain / 8.0).ceil() as i64;
+    let orig_finish = doc.finish_date();
+    let proposed_finish = orig_finish + chrono::Duration::days(eot_days);
+
+    let mut rows_html = String::new();
+    for (i, l) in sorted.iter().enumerate() {
+        let cls = if l.rain_delay_hours > 0.0 { " class=\"rain\"" } else { "" };
+        rows_html.push_str(&format!(
+            "<tr{cls}><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{:.1}</td><td class=\"num\">{}</td><td>{}</td><td>{}</td></tr>\n",
+            i + 1,
+            l.date.format("%d/%m/%Y"),
+            html_esc(if thai {
+                match l.weather {
+                    WeatherKind::Clear => "แจ่มใส",
+                    WeatherKind::Cloudy => "มีเมฆมาก",
+                    WeatherKind::LightRain => "ฝนตกปรอย",
+                    WeatherKind::HeavyRain => "ฝนตกหนัก",
+                    WeatherKind::Storm => "พายุฝนฟ้าคะนอง",
+                }
+            } else {
+                l.weather.label()
+            }),
+            l.rain_delay_hours,
+            l.workers_count,
+            html_esc(if l.work_done.is_empty() { "-" } else { &l.work_done }),
+            html_esc(if l.issues.is_empty() { "-" } else { &l.issues }),
+        ));
+    }
+    if rows_html.is_empty() {
+        rows_html.push_str(&format!(
+            "<tr><td colspan=\"7\" style=\"text-align:center;color:#64748b;\">{}</td></tr>",
+            if thai { "ยังไม่มีบันทึกประจำวันหน้างาน" } else { "No daily site logs recorded" }
+        ));
+    }
+
+    format!(
+        r#"<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<title>{heading} — {proj}</title>
+<style>
+  @page {{ size: A4 portrait; margin: 14mm; }}
+  body {{ font-family: "Sarabun", "Noto Sans Thai", "Segoe UI", sans-serif; color: #1b2a1e; margin: 0; background: #f4f7f5; }}
+  .sheet {{ max-width: 820px; margin: 16px auto; background: #fff; padding: 26px 30px; box-shadow: 0 2px 10px rgba(0,0,0,.08); border-top: 6px solid #1E5F30; }}
+  .top {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1E5F30; padding-bottom: 10px; margin-bottom: 14px; }}
+  h1 {{ margin: 0; font-size: 19px; color: #1E5F30; }}
+  .sub {{ font-size: 12px; color: #526658; margin-top: 3px; }}
+  .print-btn {{ background: #1E5F30; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }}
+  .meta {{ display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; font-size: 12.5px; margin-bottom: 14px; background: #EEF6F0; padding: 10px 14px; border-radius: 6px; }}
+  .kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }}
+  .kpi {{ border: 1px solid #cde0d2; border-radius: 6px; padding: 10px; background: #fafdfb; }}
+  .kpi .lbl {{ font-size: 11px; color: #526658; }}
+  .kpi .val {{ font-size: 18px; font-weight: 700; color: #1E5F30; margin-top: 2px; }}
+  .kpi.warn .val {{ color: #B45309; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px; }}
+  th {{ background: #1E5F30; color: #fff; text-align: left; padding: 7px 8px; }}
+  td {{ border-bottom: 1px solid #dce6df; padding: 6px 8px; vertical-align: top; }}
+  tr.rain td {{ background: #FFF8EB; }}
+  .num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  .summary-box {{ background: #EEF6F0; border-left: 4px solid #D99B1E; padding: 10px 14px; font-size: 12.5px; margin-bottom: 22px; }}
+  .sigs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; text-align: center; font-size: 12px; margin-top: 26px; }}
+  .sig-box {{ border-top: 1px solid #475569; padding-top: 8px; margin-top: 44px; }}
+  @media print {{ body {{ background: #fff; }} .sheet {{ box-shadow: none; margin: 0; padding: 0; }} .print-btn {{ display: none; }} }}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="top">
+    <div>
+      <h1>{heading}</h1>
+      <div class="sub">{proj}</div>
+    </div>
+    <button class="print-btn" onclick="window.print()">{print_btn}</button>
+  </div>
+  <div class="meta">
+    <div><strong>{l_owner}:</strong> {owner}</div>
+    <div><strong>{l_date}:</strong> {status_d}</div>
+    <div><strong>{l_contractor}:</strong> {contractor}</div>
+    <div><strong>{l_loc}:</strong> {location}</div>
+    <div><strong>{l_consultant}:</strong> {consultant}</div>
+    <div><strong>{l_orig_fin}:</strong> {orig_fin} → <strong>{prop_fin}</strong></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">{k_days}</div><div class="val">{rainy_days}</div></div>
+    <div class="kpi warn"><div class="lbl">{k_hrs}</div><div class="val">{total_rain:.1} h</div></div>
+    <div class="kpi warn"><div class="lbl">{k_eot}</div><div class="val">+{eot_days} {u_day}</div></div>
+    <div class="kpi"><div class="lbl">{k_newfin}</div><div class="val" style="font-size:15px;">{prop_fin}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:32px;">#</th>
+        <th style="width:82px;">{c_date}</th>
+        <th style="width:105px;">{c_weather}</th>
+        <th class="num" style="width:68px;">{c_rain}</th>
+        <th class="num" style="width:60px;">{c_work_n}</th>
+        <th>{c_done}</th>
+        <th>{c_issue}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows_html}
+    </tbody>
+  </table>
+  <div class="summary-box">{summary_text}</div>
+  <div class="sigs">
+    <div><div class="sig-box">{s1}<br>{l_sig_date}</div></div>
+    <div><div class="sig-box">{s2}<br>{l_sig_date}</div></div>
+    <div><div class="sig-box">{s3}<br>{l_sig_date}</div></div>
+  </div>
+</div>
+</body>
+</html>"#,
+        lang = if thai { "th" } else { "en" },
+        heading = if thai { "รายงานสรุปผลกระทบจากฝนตกและขอขยายอายุสัญญา (EOT Claim)" } else { "Weather Delay & Extension of Time (EOT) Claim Report" },
+        proj = html_esc(title),
+        print_btn = if thai { "พิมพ์ / Save PDF" } else { "Print / Save PDF" },
+        l_owner = if thai { "เจ้าของโครงการ" } else { "Owner" },
+        l_date = if thai { "วันที่จัดทำรายงาน" } else { "Report Date" },
+        l_contractor = if thai { "ผู้รับเหมา" } else { "Contractor" },
+        l_loc = if thai { "สถานที่ก่อสร้าง" } else { "Location" },
+        l_consultant = if thai { "ผู้ควบคุมงาน / คอนซัลต์" } else { "Consultant" },
+        l_orig_fin = if thai { "กำหนดแล้วเสร็จ" } else { "Completion Date" },
+        owner = html_esc(owner),
+        contractor = html_esc(contractor),
+        consultant = html_esc(consultant),
+        location = html_esc(location),
+        status_d = status.format("%d/%m/%Y"),
+        orig_fin = orig_finish.format("%d/%m/%Y"),
+        prop_fin = proposed_finish.format("%d/%m/%Y"),
+        k_days = if thai { "จำนวนวันที่มีฝนกระทบ" } else { "Rain-Impacted Days" },
+        k_hrs = if thai { "ชั่วโมงฝนตกรวม" } else { "Total Rain Delay" },
+        k_eot = if thai { "ขอขยายเวลา (8 ชม./วัน)" } else { "Claimed EOT (8h/day)" },
+        k_newfin = if thai { "วันแล้วเสร็จใหม่ที่เสนอ" } else { "Proposed New Finish" },
+        rainy_days = rainy_days,
+        total_rain = total_rain,
+        eot_days = eot_days,
+        u_day = if thai { "วัน" } else { "days" },
+        c_date = if thai { "วันที่" } else { "Date" },
+        c_weather = if thai { "สภาพอากาศ" } else { "Weather" },
+        c_rain = if thai { "ฝนตก (ชม.)" } else { "Rain (h)" },
+        c_work_n = if thai { "คนงาน" } else { "Crew" },
+        c_done = if thai { "รายละเอียดงานที่ดำเนินการ" } else { "Work Performed" },
+        c_issue = if thai { "อุปสรรค / ผลกระทบหน้างาน" } else { "Delay Impact / Remarks" },
+        rows_html = rows_html,
+        summary_text = if thai {
+            format!(
+                "<strong>สรุปคำขอขยายอายุสัญญา:</strong> จากบันทึกประจำวันหน้างาน (Daily Site Log) พบว่ามีฝนตกกระทบการทำงานรวม <strong>{rainy_days} วัน</strong> คิดเป็นชั่วโมงหยุดงานสะสม <strong>{total_rain:.1} ชั่วโมง</strong> (เทียบเท่า <strong>{eot_days} วันทำงาน</strong> ที่ 8 ชม./วัน) จึงขอเสนอขยายกำหนดแล้วเสร็จจากเดิมวันที่ <strong>{}</strong> เป็นวันที่ <strong>{}</strong>",
+                orig_finish.format("%d/%m/%Y"),
+                proposed_finish.format("%d/%m/%Y")
+            )
+        } else {
+            format!(
+                "<strong>EOT Claim Summary:</strong> Based on Daily Site Logs, inclement weather impacted <strong>{rainy_days} working day(s)</strong> totaling <strong>{total_rain:.1} delay hours</strong> (equivalent to <strong>{eot_days} day(s)</strong> at 8h/day). Contractor requests revising completion date from <strong>{}</strong> to <strong>{}</strong>.",
+                orig_finish.format("%d/%m/%Y"),
+                proposed_finish.format("%d/%m/%Y")
+            )
+        },
+        s1 = if thai { "ผู้จัดทำ / ผู้รับเหมา" } else { "Contractor / Prepared By" },
+        s2 = if thai { "ผู้ตรวจสอบ / ผู้ควบคุมงาน" } else { "Consultant / Verified By" },
+        s3 = if thai { "ผู้อนุมัติ / เจ้าของโครงการ" } else { "Owner / Approved By" },
+        l_sig_date = if thai { "วันที่ ____/____/______" } else { "Date ____/____/______" },
+    )
 }
 
 #[cfg(test)]

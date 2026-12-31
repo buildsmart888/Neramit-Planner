@@ -343,8 +343,11 @@ pub fn quick_mode_bar(app: &mut App, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
             if quick_btn(ui, "Forecast", is_fc, NERAMIT_FOREST) {
                 cmds.push(Cmd::Report(ReportKind::ForecastWorksheet));
             }
-            if quick_btn(ui, "Site Log", false, NERAMIT_FOREST) {
+            if quick_btn(ui, "Site Log / EOT", false, NERAMIT_FOREST) {
                 crate::sitelog::open(app);
+            }
+            if quick_btn(ui, if thai { "+ วันหยุดไทย" } else { "+ TH Holidays" }, false, NERAMIT_GOLD) {
+                crate::thai_holidays::apply_to_project(app);
             }
             ui.separator();
 

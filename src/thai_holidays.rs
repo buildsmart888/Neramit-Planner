@@ -74,6 +74,9 @@ const YEARS: &[Year] = &[
     Year { year: 2026, lunar: [(3, 3), (5, 31), (7, 29), (7, 30)], plough: Some((5, 13)), special: &[(1, 2)], provisional: false },
     // published calendars, not yet announced by the cabinet
     Year { year: 2027, lunar: [(2, 21), (5, 20), (7, 18), (7, 19)], plough: None, special: &[], provisional: true },
+    Year { year: 2028, lunar: [(2, 10), (5, 8), (7, 6), (7, 7)], plough: None, special: &[], provisional: true },
+    Year { year: 2029, lunar: [(2, 28), (5, 27), (7, 25), (7, 26)], plough: None, special: &[], provisional: true },
+    Year { year: 2030, lunar: [(2, 17), (5, 16), (7, 14), (7, 15)], plough: None, special: &[], provisional: true },
 ];
 
 const LUNAR: [(&str, &str); 4] = [
@@ -182,6 +185,53 @@ pub fn holidays_with(first: i32, last: i32, include_gov_only: bool, extra: &[Tha
     set
 }
 
+/// 1-click apply Thai public holidays (with substitution days) across the project's start..finish years.
+pub fn apply_to_project(app: &mut crate::app::App) -> usize {
+    let today = chrono::Local::now().date_naive();
+    let first = app.doc.start.year();
+    let last = app.doc.tasks.iter().map(|t| t.finish.year()).max().unwrap_or(first).max(first);
+    let (first, last) = if app.doc.tasks.is_empty() {
+        (first.min(today.year()), first.max(today.year()))
+    } else {
+        (first, last)
+    };
+    let set = holidays(first, last, false);
+    let thai = crate::i18n::is_thai();
+    let mut added = 0usize;
+    app.checkpoint();
+    for h in &set.days {
+        let exists = app.doc.calendar.holidays.iter().any(|x| x.start <= h.date && h.date <= x.finish);
+        if !exists {
+            app.doc.calendar.holidays.push(crate::model::Holiday {
+                name: h.name(thai).to_string(),
+                start: h.date,
+                finish: h.date,
+            });
+            added += 1;
+        }
+    }
+    if added > 0 {
+        app.doc.calendar.holidays.sort_by_key(|h| h.start);
+        app.dirty = true;
+        let _ = crate::schedule::schedule(&mut app.doc);
+    }
+    let y0 = first + app.loc.year_offset;
+    let y1 = last + app.loc.year_offset;
+    let span = if first == last { format!("{y0}") } else { format!("{y0}–{y1}") };
+    app.status = if thai {
+        if added > 0 {
+            format!("เพิ่มวันหยุดราชการไทยแล้ว {added} วัน (ปี {span}) และคำนวณแผนงานใหม่เรียบร้อย")
+        } else {
+            format!("วันหยุดราชการไทยปี {span} ถูกเพิ่มไว้ครบแล้ว")
+        }
+    } else if added > 0 {
+        format!("Added {added} Thai public holidays ({span}) and rescheduled")
+    } else {
+        format!("Thai public holidays for {span} are already applied")
+    };
+    added
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,16 +273,16 @@ mod tests {
 
     #[test]
     fn unknown_years_and_user_file() {
-        let set = holidays_with(2028, 2029, true, &[]);
-        assert_eq!(set.missing, vec![2028, 2029]);
-        assert!(dates(&set, 2028).contains(&"04-13".to_string()));
-        let extra = parse_user_file("# test\n2571-02-10 วันมาฆบูชา\n2028-07-07 วันเข้าพรรษา *\nbad line\n");
+        let set = holidays_with(2031, 2032, true, &[]);
+        assert_eq!(set.missing, vec![2031, 2032]);
+        assert!(dates(&set, 2031).contains(&"04-13".to_string()));
+        let extra = parse_user_file("# test\n2574-02-10 วันมาฆบูชา\n2031-07-07 วันเข้าพรรษา *\nbad line\n");
         assert_eq!(extra.len(), 2);
-        assert_eq!(extra[0].date, NaiveDate::from_ymd_opt(2028, 2, 10).unwrap());
+        assert_eq!(extra[0].date, NaiveDate::from_ymd_opt(2031, 2, 10).unwrap());
         assert!(extra[1].gov_only);
-        let set = holidays_with(2028, 2028, false, &extra);
+        let set = holidays_with(2031, 2031, false, &extra);
         assert!(set.missing.is_empty());
-        let d = dates(&set, 2028);
+        let d = dates(&set, 2031);
         assert!(d.contains(&"02-10".to_string()) && !d.contains(&"07-07".to_string()));
     }
 }

@@ -396,6 +396,63 @@ pub fn dialog(app: &mut App, ctx: &eframe::egui::Context, st: &mut PayState) -> 
             }
         }
 
+        // Quick IPC (ใบส่งงวดงาน 3 ฝ่าย) export bar right inside Payment Schedule dialog
+        if !st.plan.items.is_empty() {
+            ui.add_space(4.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                let mut ipc_idx = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(egui::Id::unique("pay_dlg_ipc_idx"), || 0usize));
+                if ipc_idx >= st.plan.items.len() {
+                    ipc_idx = 0;
+                }
+                ui.label(RichText::new(if thai { "ใบส่งงวดงาน (IPC):" } else { "IPC Certificate:" }).strong());
+                egui::ComboBox::from_id_salt("pay_dlg_ipc_sel")
+                    .width(240.0)
+                    .selected_text(format!("#{} {}", ipc_idx + 1, st.plan.items[ipc_idx].name))
+                    .show_ui(ui, |ui| {
+                        for (i, item) in st.plan.items.iter().enumerate() {
+                            ui.selectable_value(&mut ipc_idx, i, format!("#{} {} ({:.0}%)", i + 1, item.name, item.percent));
+                        }
+                    });
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("pay_dlg_ipc_idx"), ipc_idx));
+
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(if thai { "พิมพ์ใบส่งงวดงาน (IPC .html)" } else { "Export IPC (.html)" })
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(0x1E, 0x5F, 0x30))
+                        .corner_radius(5.0),
+                    )
+                    .clicked()
+                {
+                    let mut snap = app.doc.clone();
+                    snap.payments = st.plan.clone();
+                    snap.variations = st.variations.clone();
+                    let status = app.status_instant().date();
+                    if let Ok(html) = export_ipc_html(&snap, status, ipc_idx, thai) {
+                        let fname = format!("IPC-{:02}.html", ipc_idx + 1);
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            match crate::web_io::download_bytes(&fname, "text/html;charset=utf-8", html.as_bytes()) {
+                                Ok(()) => app.status = format!("Exported {fname}"),
+                                Err(e) => app.status = format!("Export failed: {e}"),
+                            }
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(p) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(&fname).save_file() {
+                            match std::fs::write(&p, html) {
+                                Ok(()) => app.status = format!("Exported {}", p.display()),
+                                Err(e) => app.status = format!("Export failed: {e}"),
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         crate::dialogs::error_line(ui, &st.error);
         let (ok, cancel) = crate::dialogs::buttons(ui, "OK");
         if ok {
