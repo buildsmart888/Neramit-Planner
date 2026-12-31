@@ -962,6 +962,10 @@ pub struct App {
     /// 0 = All, 1 = Critical, 2 = Late, 3 = Incomplete, 4 = Milestones
     pub quick_filter: u8,
     pub show_quick_bar: bool,
+    /// Phase 1 UX: Construction Quick Mode (compact 1-row toolbar)
+    pub quick_ribbon_mode: bool,
+    /// Phase 1 UX: Live Side Inspector Drawer on the right
+    pub show_inspector: bool,
 }
 
 impl App {
@@ -1128,6 +1132,8 @@ impl App {
             quick_search: String::new(),
             quick_filter: 0,
             show_quick_bar: true,
+            quick_ribbon_mode: false,
+            show_inspector: false,
         };
         match open {
             Some(p) => app.open_path(p),

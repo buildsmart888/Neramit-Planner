@@ -63,6 +63,7 @@ mod risks;
 mod sitelog;
 mod field_update;
 mod montecarlo;
+mod ux_phase1;
 mod portfolio;
 mod platform;
 mod alerts;
@@ -423,14 +424,23 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                 ribbon::backstage(this, ui, &mut cmds);
             });
         } else {
-            egui::Panel::top("tabs").exact_size(ribbon::tabs_h()).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
-                ribbon::tab_row(this, ui);
-            });
-            if !this.ribbon_collapsed {
-                egui::Panel::top("ribbon").exact_size(ribbon::RIBBON_H).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
-                    ribbon::ribbon_body(this, ui, &mut cmds);
+            if this.quick_ribbon_mode {
+                egui::Panel::top("quick_mode").exact_size(38.0).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
+                    ux_phase1::quick_mode_bar(this, ui, &mut cmds);
                 });
+            } else {
+                egui::Panel::top("tabs").exact_size(ribbon::tabs_h()).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
+                    ribbon::tab_row(this, ui);
+                });
+                if !this.ribbon_collapsed {
+                    egui::Panel::top("ribbon").exact_size(ribbon::RIBBON_H).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
+                        ribbon::ribbon_body(this, ui, &mut cmds);
+                    });
+                }
             }
+            egui::Panel::top("kpi_strip").exact_size(30.0).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| {
+                ux_phase1::kpi_strip(this, ui, &mut cmds);
+            });
             egui::Panel::bottom("status").exact_size(24.0).frame(egui::Frame::NONE).show(root, |ui| {
                 status_bar(this, ui, &mut cmds);
             });
@@ -454,6 +464,17 @@ pub fn app_frame(this: &mut App, root_ui: &mut egui::Ui) {
                 egui::Panel::bottom("status_legend").exact_size(26.0).frame(egui::Frame::NONE).show(root, |ui| {
                     status_legend_bar(this, ui);
                 });
+            }
+            if this.show_inspector {
+                egui::Panel::right("inspector")
+                    .resizable(true)
+                    .default_size(310.0)
+                    .min_size(260.0)
+                    .max_size(440.0)
+                    .frame(egui::Frame::NONE)
+                    .show(root, |ui| {
+                        ux_phase1::inspector_drawer(this, ui, &mut cmds);
+                    });
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
                 windows_view(this, ui, &mut cmds);
